@@ -1,0 +1,40 @@
+# s3flow architecture
+
+## Goal
+
+`s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
+
+## High-level components
+
+```text
+CLI / TUI
+  -> App services
+  -> Session manager
+  -> Job manager and scheduler
+  -> Transfer engine
+  -> S3 backend abstraction
+  -> AWS S3
+```
+
+## Design principles
+
+1. **Jobs over commands**
+
+   Uploads and downloads are represented as durable jobs. A job can be queued, paused, resumed, cancelled, recovered after a crash and inspected from the TUI.
+
+2. **Backend isolation**
+
+   AWS SDK types should stay inside the S3 backend package. Core transfer logic should use project-owned request/result types and interfaces.
+
+3. **Cancellation everywhere**
+
+   All network and disk operations must accept `context.Context` once the transfer engine is implemented.
+
+4. **Persistence first**
+
+   Multipart transfer state must be stored before the system claims progress. This allows recovery after process crashes.
+
+5. **Safe observability**
+
+   Logs and metrics should help debugging without leaking credentials, tokens, signed URLs or sensitive headers.
+

@@ -1,0 +1,54 @@
+package config
+
+import "testing"
+
+func TestLoadAppliesDefaults(t *testing.T) {
+	cfg, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR": t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.Profile != "default" {
+		t.Fatalf("expected default profile, got %q", cfg.Profile)
+	}
+	if cfg.LogLevel != "info" {
+		t.Fatalf("expected default log level info, got %q", cfg.LogLevel)
+	}
+	if cfg.StateDir == "" {
+		t.Fatal("expected state directory to be set")
+	}
+}
+
+func TestLoadRejectsUnsafeProfileName(t *testing.T) {
+	_, err := Load(map[string]string{
+		"S3FLOW_PROFILE":   "../../secret",
+		"S3FLOW_STATE_DIR": t.TempDir(),
+	})
+	if err == nil {
+		t.Fatal("expected unsafe profile name to be rejected")
+	}
+}
+
+func TestLoadRejectsUnsupportedLogLevel(t *testing.T) {
+	_, err := Load(map[string]string{
+		"S3FLOW_LOG_LEVEL": "trace",
+		"S3FLOW_STATE_DIR": t.TempDir(),
+	})
+	if err == nil {
+		t.Fatal("expected unsupported log level to be rejected")
+	}
+}
+
+func TestEnsureStateDirCreatesPrivateDirectory(t *testing.T) {
+	stateDir := t.TempDir() + "/nested/state"
+	cfg, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR": stateDir,
+	})
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if err := cfg.EnsureStateDir(); err != nil {
+		t.Fatalf("EnsureStateDir returned error: %v", err)
+	}
+}

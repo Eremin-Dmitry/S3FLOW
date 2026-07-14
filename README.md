@@ -1,0 +1,66 @@
+# s3flow
+
+`s3flow` is a production-oriented S3 transfer client focused on reliable large-object uploads and downloads.
+
+The project is intentionally built around transfer jobs rather than one-off CRUD commands. The target feature set includes:
+
+- adaptive upload/download concurrency;
+- retry with exponential backoff and jitter;
+- resumable multipart upload/download;
+- persistent jobs with crash recovery;
+- terminal TUI with sessions, attach/detach, live progress and metrics;
+- observability, metrics and safe logging;
+- AWS S3 support first, with room for S3-compatible backends later.
+
+## Current milestone
+
+Milestone 0: repository foundation.
+
+Implemented now:
+
+- Go module layout;
+- build metadata;
+- config loading;
+- structured logging with redaction;
+- basic CLI shell;
+- CI pipeline;
+- project documentation.
+
+## Requirements
+
+- Go 1.23+.
+
+## Build
+
+```bash
+make build
+./bin/s3flow version
+```
+
+## Test
+
+```bash
+make test
+```
+
+## First commands
+
+```bash
+s3flow help
+s3flow version
+s3flow doctor
+s3flow config show
+```
+
+## Configuration
+
+Environment variables:
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `S3FLOW_PROFILE` | Logical profile name | `default` |
+| `S3FLOW_STATE_DIR` | Local state directory | OS config dir + `/s3flow` |
+| `S3FLOW_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` |
+| `AWS_REGION` | AWS region for future S3 operations | empty |
+
+Secrets must not be stored in `s3flow` config. AWS credentials will be resolved through the AWS SDK credential chain in the S3 milestone.
