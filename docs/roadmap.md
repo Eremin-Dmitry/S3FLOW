@@ -24,3 +24,27 @@ Out of scope:
 - job persistence;
 - TUI;
 - metrics server.
+
+## PR 2: Job domain model and state machine
+
+Commit:
+
+```text
+feat: add transfer job domain model and state machine
+```
+
+Scope:
+
+- transfer job domain model;
+- upload/download source and destination validation;
+- lifecycle state machine;
+- progress validation;
+- transfer policy bounds for future adaptive concurrency;
+- unit tests.
+
+Out of scope:
+
+- SQLite persistence;
+- real S3 operations;
+- scheduler;
+- TUI.

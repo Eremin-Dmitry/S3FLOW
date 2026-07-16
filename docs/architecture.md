@@ -38,3 +38,15 @@ CLI / TUI
 
    Logs and metrics should help debugging without leaking credentials, tokens, signed URLs or sensitive headers.
 
+
+## Job domain
+
+The domain model deliberately does not import AWS SDK types. A transfer job owns:
+
+- direction: upload or download;
+- source and destination locations;
+- lifecycle status;
+- coarse durable progress;
+- transfer policy bounds for future adaptive concurrency.
+
+Valid upload jobs use a local source and an S3 destination. Valid download jobs use an S3 source and a local destination. This keeps invalid transfer plans out of the scheduler and transfer engine.

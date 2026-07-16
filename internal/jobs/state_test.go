@@ -1,0 +1,142 @@
+package jobs
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func newTestUploadJob(t *testing.T) Job {
+	t.Helper()
+	job, err := NewTransferJob(
+		"job_test",
+		DirectionUpload,
+		LocalPath("/tmp/source.bin"),
+		S3Object("bucket", "key/source.bin"),
+		time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("NewTransferJob returned error: %v", err)
+	}
+	return job
+}
+
+func TestValidLifecycleTransitions(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if job.Status != StatusRunning {
+		t.Fatalf("expected running status, got %q", job.Status)
+	}
+
+	if err := job.Pause(now.Add(2 * time.Second)); err != nil {
+		t.Fatalf("Pause returned error: %v", err)
+	}
+	if job.Status != StatusPaused {
+		t.Fatalf("expected paused status, got %q", job.Status)
+	}
+
+	if err := job.Resume(now.Add(3 * time.Second)); err != nil {
+		t.Fatalf("Resume returned error: %v", err)
+	}
+	if job.Status != StatusRunning {
+		t.Fatalf("expected running status after resume, got %q", job.Status)
+	}
+
+	if err := job.Complete(now.Add(4 * time.Second)); err != nil {
+		t.Fatalf("Complete returned error: %v", err)
+	}
+	if job.Status != StatusCompleted {
+		t.Fatalf("expected completed status, got %q", job.Status)
+	}
+}
+
+func TestTerminalJobCannotBeRestarted(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.Complete(now.Add(2 * time.Second)); err != nil {
+		t.Fatalf("Complete returned error: %v", err)
+	}
+
+	err := job.Start(now.Add(3 * time.Second))
+	if err == nil {
+		t.Fatal("expected completed job restart to be rejected")
+	}
+	if !strings.Contains(err.Error(), "cannot transition") {
+		t.Fatalf("expected transition error, got %v", err)
+	}
+}
+
+func TestFailRequiresReason(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.Fail(now.Add(2*time.Second), ""); err == nil {
+		t.Fatal("expected empty failure reason to be rejected")
+	}
+}
+
+func TestFailedJobCanEnterRecovery(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.Fail(now.Add(2*time.Second), "network timeout"); err != nil {
+		t.Fatalf("Fail returned error: %v", err)
+	}
+	if job.FailureReason != "network timeout" {
+		t.Fatalf("expected failure reason to be stored, got %q", job.FailureReason)
+	}
+
+	if err := job.MarkRecovering(now.Add(3 * time.Second)); err != nil {
+		t.Fatalf("MarkRecovering returned error: %v", err)
+	}
+	if job.Status != StatusRecovering {
+		t.Fatalf("expected recovering status, got %q", job.Status)
+	}
+	if job.FailureReason != "" {
+		t.Fatalf("expected failure reason to be cleared, got %q", job.FailureReason)
+	}
+}
+
+func TestApplyProgressRejectsRegression(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.ApplyProgress(Progress{TotalBytes: 100, TransferredBytes: 50, CompletedParts: 1}, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("ApplyProgress returned error: %v", err)
+	}
+	if err := job.ApplyProgress(Progress{TotalBytes: 100, TransferredBytes: 40, CompletedParts: 1}, now.Add(3*time.Second)); err == nil {
+		t.Fatal("expected progress regression to be rejected")
+	}
+}
+
+func TestApplyProgressRejectsTerminalJob(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.Complete(now.Add(2 * time.Second)); err != nil {
+		t.Fatalf("Complete returned error: %v", err)
+	}
+	if err := job.ApplyProgress(Progress{TotalBytes: 100, TransferredBytes: 100}, now.Add(3*time.Second)); err == nil {
+		t.Fatal("expected terminal progress update to be rejected")
+	}
+}

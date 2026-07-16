@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current milestone
 
-Milestone 0: repository foundation.
+Milestone 1: transfer job domain model.
 
 Implemented now:
 
@@ -24,7 +24,11 @@ Implemented now:
 - structured logging with redaction;
 - basic CLI shell;
 - CI pipeline;
-- project documentation.
+- project documentation;
+- durable transfer job domain model;
+- upload/download location validation;
+- lifecycle state machine;
+- progress and transfer policy validation.
 
 ## Requirements
 
@@ -64,3 +68,17 @@ Environment variables:
 | `AWS_REGION` | AWS region for future S3 operations | empty |
 
 Secrets must not be stored in `s3flow` config. AWS credentials will be resolved through the AWS SDK credential chain in the S3 milestone.
+
+
+## Job lifecycle
+
+Transfer operations are modeled as durable jobs. The current domain layer supports these states:
+
+```text
+pending -> running -> completed
+pending -> running -> paused -> running
+running -> failed -> recovering -> running
+running|paused|failed|recovering -> cancelled
+```
+
+`completed` and `cancelled` are terminal states. Progress updates cannot move backwards and cannot be applied to terminal jobs.
