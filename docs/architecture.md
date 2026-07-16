@@ -57,3 +57,9 @@ Valid upload jobs use a local source and an S3 destination. Valid download jobs 
 The local state layer stores job snapshots in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
 
 The current persistence milestone stores coarse job state only. Multipart upload/download parts will be added as separate tables when the transfer planner is implemented.
+
+## S3 backend contract
+
+The object store contract lives in `internal/objectstore`. It uses project-owned request and result types for object metadata, ranged reads, single-object puts and multipart upload lifecycle operations. This keeps AWS SDK types isolated from the future transfer engine and allows failure-injection tests through fake backends.
+
+S3 URIs are parsed by `pkg/s3uri`. The parser accepts canonical object addresses such as `s3://bucket/key`, rejects credentials/query/fragment data and applies conservative AWS bucket validation.

@@ -73,3 +73,27 @@ Out of scope:
 - S3 operations;
 - scheduler;
 - TUI.
+
+## PR 4: S3 backend interface and URI parser
+
+Commit:
+
+```text
+feat: add S3 backend interface and URI parser
+```
+
+Scope:
+
+- canonical `s3://bucket/key` parser;
+- conservative AWS bucket and object key validation;
+- provider-neutral object store backend interface;
+- request/result types for HeadObject, ranged GetObject, PutObject and multipart lifecycle operations;
+- checksum and server-side encryption value types;
+- unit tests for URI parsing and backend request validation.
+
+Out of scope:
+
+- AWS SDK v2 implementation;
+- real network calls;
+- multipart transfer planner;
+- retry and adaptive concurrency.

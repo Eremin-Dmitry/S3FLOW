@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Eremin-Dmitry/s3flow/pkg/s3uri"
 )
 
 const (
@@ -83,11 +85,8 @@ func (l Location) Validate() error {
 		}
 		return nil
 	case LocationS3Object:
-		if strings.TrimSpace(l.Bucket) == "" {
-			return errors.New("S3 bucket cannot be empty")
-		}
-		if strings.TrimSpace(l.Key) == "" {
-			return errors.New("S3 key cannot be empty")
+		if err := (s3uri.URI{Bucket: l.Bucket, Key: l.Key}).ValidateObject(); err != nil {
+			return err
 		}
 		if l.Path != "" {
 			return errors.New("S3 object location cannot contain local path")

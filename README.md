@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current milestone
 
-Milestone 2: durable job persistence.
+Milestone 1: transfer job domain model and storage contracts.
 
 Implemented now:
 
@@ -29,14 +29,13 @@ Implemented now:
 - upload/download location validation;
 - lifecycle state machine;
 - progress and transfer policy validation;
-- SQLite-backed job repository;
-- persistent job save/find/list/delete operations;
-- state database initialization through `s3flow doctor`.
+- SQLite-backed job persistence;
+- S3 URI parser;
+- provider-neutral object store backend interface for future AWS SDK integration.
 
 ## Requirements
 
-- Go 1.23+;
-- CGO-enabled build environment with SQLite development headers (`libsqlite3-dev` on Ubuntu).
+- Go 1.23+.
 
 ## Build
 
@@ -86,3 +85,13 @@ running|paused|failed|recovering -> cancelled
 ```
 
 `completed` and `cancelled` are terminal states. Progress updates cannot move backwards and cannot be applied to terminal jobs.
+
+## S3 object addressing
+
+S3 objects are represented with project-owned types instead of AWS SDK structs. The parser accepts object URIs in this form:
+
+```bash
+s3://my-bucket/path/to/object.bin
+```
+
+The current parser intentionally rejects embedded user info, query parameters and fragments so transfer jobs remain durable and safe to log. AWS S3 support is the first backend target.
