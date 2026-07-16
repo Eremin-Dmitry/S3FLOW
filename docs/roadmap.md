@@ -48,3 +48,28 @@ Out of scope:
 - real S3 operations;
 - scheduler;
 - TUI.
+
+## PR 3: Job persistence
+
+Commit:
+
+```text
+feat: add persistent job repository with SQLite
+```
+
+Scope:
+
+- repository contract in the job domain package;
+- SQLite-backed job storage;
+- schema initialization and migration table;
+- job save/find/list/delete operations;
+- persistence survival after process restart;
+- `s3flow doctor` initializes the local state database;
+- unit tests for persistence and recovery-style queries.
+
+Out of scope:
+
+- multipart part-level persistence;
+- S3 operations;
+- scheduler;
+- TUI.

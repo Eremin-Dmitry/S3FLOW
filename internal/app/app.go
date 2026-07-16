@@ -1,15 +1,18 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/build"
 	"github.com/Eremin-Dmitry/s3flow/internal/config"
 	"github.com/Eremin-Dmitry/s3flow/internal/logging"
+	"github.com/Eremin-Dmitry/s3flow/internal/storage/sqlite"
 )
 
 const usage = `s3flow - adaptive S3 transfer client
@@ -55,10 +58,27 @@ func Run(args []string, stdout io.Writer, stderr io.Writer, info build.Info) err
 		if err := cfg.EnsureStateDir(); err != nil {
 			return fmt.Errorf("prepare state directory: %w", err)
 		}
-		logger.Debug("doctor check completed", "profile", cfg.Profile, "state_dir", cfg.StateDir)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		store, err := sqlite.Open(cfg.StateDBPath())
+		if err != nil {
+			return fmt.Errorf("open state database: %w", err)
+		}
+		defer func() {
+			if closeErr := store.Close(); closeErr != nil {
+				logger.Warn("failed to close state database", "error", closeErr)
+			}
+		}()
+
+		if err := store.Init(ctx); err != nil {
+			return fmt.Errorf("initialize state database: %w", err)
+		}
+		logger.Debug("doctor check completed", "profile", cfg.Profile, "state_dir", cfg.StateDir, "state_db", cfg.StateDBPath())
 		_, _ = fmt.Fprintln(stdout, "s3flow doctor: ok")
 		_, _ = fmt.Fprintf(stdout, "profile: %s\n", cfg.Profile)
 		_, _ = fmt.Fprintf(stdout, "state dir: %s\n", cfg.StateDir)
+		_, _ = fmt.Fprintf(stdout, "state db: %s\n", cfg.StateDBPath())
 		return nil
 	case "config":
 		return runConfigCommand(args[1:], stdout, cfg)
@@ -75,6 +95,7 @@ func runConfigCommand(args []string, stdout io.Writer, cfg config.Config) error 
 	view := map[string]string{
 		"profile":    cfg.Profile,
 		"state_dir":  cfg.StateDir,
+		"state_db":   cfg.StateDBPath(),
 		"log_level":  cfg.LogLevel,
 		"aws_region": cfg.AWSRegion,
 	}

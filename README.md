@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current milestone
 
-Milestone 1: transfer job domain model.
+Milestone 2: durable job persistence.
 
 Implemented now:
 
@@ -28,11 +28,15 @@ Implemented now:
 - durable transfer job domain model;
 - upload/download location validation;
 - lifecycle state machine;
-- progress and transfer policy validation.
+- progress and transfer policy validation;
+- SQLite-backed job repository;
+- persistent job save/find/list/delete operations;
+- state database initialization through `s3flow doctor`.
 
 ## Requirements
 
-- Go 1.23+.
+- Go 1.23+;
+- CGO-enabled build environment with SQLite development headers (`libsqlite3-dev` on Ubuntu).
 
 ## Build
 

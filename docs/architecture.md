@@ -50,3 +50,10 @@ The domain model deliberately does not import AWS SDK types. A transfer job owns
 - transfer policy bounds for future adaptive concurrency.
 
 Valid upload jobs use a local source and an S3 destination. Valid download jobs use an S3 source and a local destination. This keeps invalid transfer plans out of the scheduler and transfer engine.
+
+
+## Persistence
+
+The local state layer stores job snapshots in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
+
+The current persistence milestone stores coarse job state only. Multipart upload/download parts will be added as separate tables when the transfer planner is implemented.

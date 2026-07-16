@@ -37,3 +37,17 @@ func TestRunVersion(t *testing.T) {
 		t.Fatalf("expected version output, got %q", stdout.String())
 	}
 }
+
+func TestRunDoctorInitializesStateDatabase(t *testing.T) {
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	t.Setenv("S3FLOW_STATE_DIR", t.TempDir())
+
+	err := Run([]string{"doctor"}, &stdout, &stderr, build.Info{Version: "test"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "state db:") {
+		t.Fatalf("expected state database output, got %q", stdout.String())
+	}
+}

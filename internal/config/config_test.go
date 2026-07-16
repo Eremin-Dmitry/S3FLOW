@@ -52,3 +52,15 @@ func TestEnsureStateDirCreatesPrivateDirectory(t *testing.T) {
 		t.Fatalf("EnsureStateDir returned error: %v", err)
 	}
 }
+
+func TestStateDBPathUsesStateDirectory(t *testing.T) {
+	cfg, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR": t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if got := cfg.StateDBPath(); got == cfg.StateDir || got == "" {
+		t.Fatalf("expected database path inside state dir, got %q", got)
+	}
+}

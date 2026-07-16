@@ -84,6 +84,11 @@ func (c Config) EnsureStateDir() error {
 	return os.MkdirAll(c.StateDir, 0o700)
 }
 
+// StateDBPath returns the SQLite database path used for durable local state.
+func (c Config) StateDBPath() string {
+	return filepath.Join(c.StateDir, "s3flow.db")
+}
+
 func defaultStateDir(override string) (string, error) {
 	if trimmed := strings.TrimSpace(override); trimmed != "" {
 		return filepath.Clean(trimmed), nil
