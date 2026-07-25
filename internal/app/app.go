@@ -28,6 +28,8 @@ Environment:
   S3FLOW_STATE_DIR   local state directory, default: OS config dir / s3flow
   S3FLOW_LOG_LEVEL   debug, info, warn, error; default: info
   AWS_REGION         AWS region used by future S3 operations
+  S3FLOW_S3_ENDPOINT custom S3-compatible base endpoint
+  S3FLOW_S3_PATH_STYLE  use path-style S3 addressing; default: false
 `
 
 // Run executes the command-line application.
@@ -93,11 +95,13 @@ func runConfigCommand(args []string, stdout io.Writer, cfg config.Config) error 
 	}
 
 	view := map[string]string{
-		"profile":    cfg.Profile,
-		"state_dir":  cfg.StateDir,
-		"state_db":   cfg.StateDBPath(),
-		"log_level":  cfg.LogLevel,
-		"aws_region": cfg.AWSRegion,
+		"profile":       cfg.Profile,
+		"state_dir":     cfg.StateDir,
+		"state_db":      cfg.StateDBPath(),
+		"log_level":     cfg.LogLevel,
+		"aws_region":    cfg.AWSRegion,
+		"s3_endpoint":   cfg.S3Endpoint,
+		"s3_path_style": fmt.Sprintf("%t", cfg.S3PathStyle),
 	}
 	encoded, err := json.MarshalIndent(view, "", "  ")
 	if err != nil {

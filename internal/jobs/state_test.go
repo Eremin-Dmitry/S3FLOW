@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +139,54 @@ func TestApplyProgressRejectsTerminalJob(t *testing.T) {
 	}
 	if err := job.ApplyProgress(Progress{TotalBytes: 100, TransferredBytes: 100}, now.Add(3*time.Second)); err == nil {
 		t.Fatal("expected terminal progress update to be rejected")
+	}
+}
+
+func TestTransitionValidationFailureDoesNotMutateJob(t *testing.T) {
+	job := newTestUploadJob(t)
+	before := job
+
+	if err := job.Start(job.CreatedAt.Add(-time.Second)); err == nil {
+		t.Fatal("expected transition with stale timestamp to be rejected")
+	}
+	if !reflect.DeepEqual(job, before) {
+		t.Fatalf("failed transition mutated job\nbefore: %+v\n after: %+v", before, job)
+	}
+}
+
+func TestCompleteRequiresAllBytesTransferred(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.ApplyProgress(Progress{TotalBytes: 100, TransferredBytes: 50}, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("ApplyProgress returned error: %v", err)
+	}
+
+	if err := job.Complete(now.Add(3 * time.Second)); err == nil {
+		t.Fatal("expected incomplete job completion to be rejected")
+	}
+	if job.Status != StatusRunning {
+		t.Fatalf("failed completion mutated status to %q", job.Status)
+	}
+}
+
+func TestApplyProgressRejectsTotalSizeChangeWithoutMutation(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.ApplyProgress(Progress{TotalBytes: 100, TransferredBytes: 25}, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("ApplyProgress returned error: %v", err)
+	}
+	before := job
+
+	if err := job.ApplyProgress(Progress{TotalBytes: 200, TransferredBytes: 50}, now.Add(3*time.Second)); err == nil {
+		t.Fatal("expected total size change to be rejected")
+	}
+	if !reflect.DeepEqual(job, before) {
+		t.Fatalf("failed progress update mutated job\nbefore: %+v\n after: %+v", before, job)
 	}
 }

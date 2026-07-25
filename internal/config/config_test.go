@@ -18,6 +18,9 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.StateDir == "" {
 		t.Fatal("expected state directory to be set")
 	}
+	if cfg.S3PathStyle {
+		t.Fatal("expected path-style addressing to default to false")
+	}
 }
 
 func TestLoadRejectsUnsafeProfileName(t *testing.T) {
@@ -62,5 +65,39 @@ func TestStateDBPathUsesStateDirectory(t *testing.T) {
 	}
 	if got := cfg.StateDBPath(); got == cfg.StateDir || got == "" {
 		t.Fatalf("expected database path inside state dir, got %q", got)
+	}
+}
+
+func TestLoadParsesS3ClientOptions(t *testing.T) {
+	cfg, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR":     t.TempDir(),
+		"S3FLOW_S3_ENDPOINT":   "http://127.0.0.1:9000",
+		"S3FLOW_S3_PATH_STYLE": "true",
+	})
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.S3Endpoint != "http://127.0.0.1:9000" || !cfg.S3PathStyle {
+		t.Fatalf("unexpected S3 client config: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidS3PathStyle(t *testing.T) {
+	_, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR":     t.TempDir(),
+		"S3FLOW_S3_PATH_STYLE": "sometimes",
+	})
+	if err == nil {
+		t.Fatal("expected invalid path-style boolean to be rejected")
+	}
+}
+
+func TestLoadRejectsUnsafeS3Endpoint(t *testing.T) {
+	_, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR":   t.TempDir(),
+		"S3FLOW_S3_ENDPOINT": "https://user:secret@example.com?token=secret",
+	})
+	if err == nil {
+		t.Fatal("expected endpoint credentials and query to be rejected")
 	}
 }

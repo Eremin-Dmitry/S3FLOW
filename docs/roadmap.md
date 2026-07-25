@@ -97,3 +97,81 @@ Out of scope:
 - real network calls;
 - multipart transfer planner;
 - retry and adaptive concurrency.
+
+## PR 5: Foundation hardening
+
+Scope:
+
+- atomic job state and progress mutations;
+- stronger completed/failed job invariants;
+- transactional, ordered SQLite migrations;
+- repository hygiene and generated-file ignores;
+- Linux and macOS CI;
+- a single local and CI verification command.
+
+## PR 6: AWS S3 backend
+
+Status: implementation and unit tests complete; S3-compatible integration tests remain.
+
+Scope:
+
+- AWS SDK v2 client construction and credential chain;
+- region, profile and endpoint configuration;
+- provider error classification;
+- implementation of the object-store backend contract;
+- integration tests against an S3-compatible test service.
+
+## PR 7: Transfer planning and durable parts
+
+Scope:
+
+- upload and download planners;
+- durable multipart upload and ranged-download part records;
+- source and destination identity snapshots;
+- atomic repository operations, worker leases and recovery queries.
+
+## PR 8: Reliable upload engine
+
+Scope:
+
+- single-request and multipart upload execution;
+- bounded concurrency;
+- retry with exponential backoff and jitter;
+- checksums, cancellation, multipart abort and resume.
+
+## PR 9: Reliable download engine
+
+Scope:
+
+- ranged parallel downloads;
+- temporary files and atomic destination replacement;
+- remote object identity checks;
+- checksums, cancellation and resume.
+
+## PR 10: Scheduler and operational CLI
+
+Scope:
+
+- job scheduler and worker lifecycle;
+- crash recovery;
+- `upload`, `download`, `jobs list`, `jobs show`, `pause`, `resume`, `cancel` and `retry`;
+- progress output, signals and stable exit codes.
+
+## PR 11: Production verification and releases
+
+Scope:
+
+- failure-injection, crash/restart and end-to-end tests;
+- real AWS smoke tests;
+- security and vulnerability checks;
+- reproducible cross-platform release artifacts and checksums;
+- installation and operations documentation.
+
+## PR 12+: Full terminal experience
+
+Scope:
+
+- background sessions and attach/detach protocol;
+- TUI;
+- adaptive concurrency;
+- metrics and expanded observability.

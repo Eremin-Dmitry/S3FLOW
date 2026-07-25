@@ -203,3 +203,59 @@ func TestSaveRejectsInvalidJob(t *testing.T) {
 		t.Fatal("expected invalid job to be rejected")
 	}
 }
+
+func TestInitRecordsCurrentSchemaVersion(t *testing.T) {
+	store := newTestStore(t)
+
+	got, err := store.currentSchemaVersion(context.Background())
+	if err != nil {
+		t.Fatalf("currentSchemaVersion returned error: %v", err)
+	}
+	if got != schemaVersion {
+		t.Fatalf("expected schema version %d, got %d", schemaVersion, got)
+	}
+}
+
+func TestMigrationFailureRollsBackAllStatements(t *testing.T) {
+	store := newTestStore(t)
+	badMigration := migration{
+		Version: schemaVersion + 1,
+		Statements: []string{
+			`CREATE TABLE rollback_probe (id INTEGER PRIMARY KEY);`,
+			`THIS IS NOT VALID SQL`,
+		},
+	}
+
+	if err := store.applyMigration(context.Background(), badMigration); err == nil {
+		t.Fatal("expected invalid migration to fail")
+	}
+	if err := store.exec(context.Background(), `INSERT INTO rollback_probe(id) VALUES(1)`); err == nil {
+		t.Fatal("expected migration-created table to be rolled back")
+	}
+	got, err := store.currentSchemaVersion(context.Background())
+	if err != nil {
+		t.Fatalf("currentSchemaVersion returned error: %v", err)
+	}
+	if got != schemaVersion {
+		t.Fatalf("failed migration changed schema version to %d", got)
+	}
+}
+
+func TestSchemaVersionRejectsMigrationGaps(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	if err := store.exec(ctx, `DELETE FROM schema_migrations WHERE version = ?`, schemaVersion); err != nil {
+		t.Fatalf("delete schema version: %v", err)
+	}
+	if err := store.exec(
+		ctx,
+		`INSERT INTO schema_migrations(version, applied_at) VALUES(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+		schemaVersion+1,
+	); err != nil {
+		t.Fatalf("insert gapped schema version: %v", err)
+	}
+
+	if _, err := store.currentSchemaVersion(ctx); err == nil {
+		t.Fatal("expected gapped migration history to be rejected")
+	}
+}

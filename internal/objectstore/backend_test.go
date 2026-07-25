@@ -34,6 +34,34 @@ func TestPutObjectRequestValidation(t *testing.T) {
 	}
 }
 
+func TestPutObjectRejectsMismatchedChecksumAlgorithm(t *testing.T) {
+	req := PutObjectRequest{
+		Object:            NewObject("my-bucket", "path/file.bin"),
+		Body:              strings.NewReader("payload"),
+		SizeBytes:         7,
+		ChecksumAlgorithm: ChecksumCRC32C,
+		Checksum:          Checksum{Algorithm: ChecksumSHA256, Value: "abc123"},
+	}
+
+	if err := req.Validate(); err == nil {
+		t.Fatal("expected mismatched checksum algorithm to be rejected")
+	}
+}
+
+func TestWriteRequestRejectsVersionID(t *testing.T) {
+	object := NewObject("my-bucket", "path/file.bin")
+	object.VersionID = "version-1"
+	req := PutObjectRequest{
+		Object:    object,
+		Body:      strings.NewReader("payload"),
+		SizeBytes: 7,
+	}
+
+	if err := req.Validate(); err == nil {
+		t.Fatal("expected write to a versioned object identity to be rejected")
+	}
+}
+
 func TestCreateMultipartUploadRequestValidation(t *testing.T) {
 	req := CreateMultipartUploadRequest{
 		Object:            NewObject("my-bucket", "path/file.bin"),

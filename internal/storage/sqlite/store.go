@@ -91,28 +91,64 @@ func (s *Store) Init(ctx context.Context) error {
 	if err := s.exec(ctx, `PRAGMA journal_mode = WAL`); err != nil {
 		return err
 	}
-
-	for _, migration := range migrations {
-		if err := s.exec(ctx, migration); err != nil {
-			return fmt.Errorf("apply sqlite migration: %w", err)
-		}
+	if err := s.exec(ctx, createSchemaMigrationsTableSQL); err != nil {
+		return fmt.Errorf("create schema migrations table: %w", err)
 	}
 
-	return s.exec(
-		ctx,
-		`INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
-		int64(schemaVersion),
-	)
+	currentVersion, err := s.currentSchemaVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if currentVersion > schemaVersion {
+		return fmt.Errorf(
+			"sqlite schema version %d is newer than supported version %d",
+			currentVersion,
+			schemaVersion,
+		)
+	}
+
+	expectedVersion := currentVersion + 1
+	for _, nextMigration := range migrations {
+		if nextMigration.Version <= currentVersion {
+			continue
+		}
+		if nextMigration.Version != expectedVersion {
+			return fmt.Errorf(
+				"sqlite migration sequence is incomplete: expected version %d, got %d",
+				expectedVersion,
+				nextMigration.Version,
+			)
+		}
+		if err := s.applyMigration(ctx, nextMigration); err != nil {
+			return err
+		}
+		expectedVersion++
+	}
+
+	if expectedVersion-1 != schemaVersion {
+		return fmt.Errorf(
+			"sqlite migrations only reach version %d, expected %d",
+			expectedVersion-1,
+			schemaVersion,
+		)
+	}
+	return nil
 }
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
+	if ctx == nil {
+		return errors.New("sqlite context is nil")
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.execLocked(ctx, query, args...)
+}
 
+func (s *Store) execLocked(ctx context.Context, query string, args ...any) error {
 	stmt, err := s.prepare(query)
 	if err != nil {
 		return err
@@ -139,6 +175,97 @@ func (s *Store) exec(ctx context.Context, query string, args ...any) error {
 			return fmt.Errorf("execute sqlite statement: %s", s.sqliteError(rc))
 		}
 	}
+}
+
+func (s *Store) currentSchemaVersion(ctx context.Context) (int, error) {
+	if ctx == nil {
+		return 0, errors.New("sqlite context is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	stmt, err := s.prepare(`SELECT COUNT(*), COALESCE(MAX(version), 0) FROM schema_migrations`)
+	if err != nil {
+		return 0, err
+	}
+	defer C.sqlite3_finalize(stmt)
+
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	rc := C.sqlite3_step(stmt)
+	switch rc {
+	case C.SQLITE_ROW:
+		appliedCount := int(C.sqlite3_column_int64(stmt, 0))
+		currentVersion := int(C.sqlite3_column_int64(stmt, 1))
+		if appliedCount != currentVersion {
+			return 0, fmt.Errorf(
+				"sqlite migration history is not contiguous: %d records, highest version %d",
+				appliedCount,
+				currentVersion,
+			)
+		}
+		return currentVersion, nil
+	case C.SQLITE_DONE:
+		return 0, errors.New("schema version query returned no row")
+	default:
+		return 0, fmt.Errorf("read sqlite schema version: %s", s.sqliteError(rc))
+	}
+}
+
+func (s *Store) applyMigration(ctx context.Context, next migration) error {
+	if next.Version <= 0 {
+		return fmt.Errorf("sqlite migration version must be positive, got %d", next.Version)
+	}
+	if len(next.Statements) == 0 {
+		return fmt.Errorf("sqlite migration %d has no statements", next.Version)
+	}
+	if ctx == nil {
+		return errors.New("sqlite context is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.execLocked(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("begin sqlite migration %d: %w", next.Version, err)
+	}
+	rollback := func(migrationErr error) error {
+		rollbackErr := s.execLocked(context.Background(), `ROLLBACK`)
+		if rollbackErr != nil {
+			return errors.Join(migrationErr, fmt.Errorf("rollback sqlite migration %d: %w", next.Version, rollbackErr))
+		}
+		return migrationErr
+	}
+
+	for index, statement := range next.Statements {
+		if err := s.execLocked(ctx, statement); err != nil {
+			return rollback(fmt.Errorf(
+				"apply sqlite migration %d statement %d: %w",
+				next.Version,
+				index+1,
+				err,
+			))
+		}
+	}
+	if err := s.execLocked(
+		ctx,
+		`INSERT INTO schema_migrations(version, applied_at) VALUES(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+		next.Version,
+	); err != nil {
+		return rollback(fmt.Errorf("record sqlite migration %d: %w", next.Version, err))
+	}
+	if err := s.execLocked(ctx, `COMMIT`); err != nil {
+		return rollback(fmt.Errorf("commit sqlite migration %d: %w", next.Version, err))
+	}
+	return nil
 }
 
 func (s *Store) prepare(query string) (*C.sqlite3_stmt, error) {

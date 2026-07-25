@@ -251,11 +251,24 @@ func (j Job) Validate() error {
 	if err := j.Status.Validate(); err != nil {
 		return err
 	}
+	failureReason := strings.TrimSpace(j.FailureReason)
+	if failureReason != j.FailureReason {
+		return errors.New("failure reason cannot contain surrounding whitespace")
+	}
+	if j.Status == StatusFailed && failureReason == "" {
+		return errors.New("failed job must include a failure reason")
+	}
+	if j.Status != StatusFailed && failureReason != "" {
+		return errors.New("failure reason can only be set for failed jobs")
+	}
 	if err := validateDirectionLocations(j.Direction, j.Source, j.Destination); err != nil {
 		return err
 	}
 	if err := j.Progress.Validate(); err != nil {
 		return fmt.Errorf("progress: %w", err)
+	}
+	if j.Status == StatusCompleted && j.Progress.TransferredBytes != j.Progress.TotalBytes {
+		return errors.New("completed job must have all bytes transferred")
 	}
 	if err := j.Policy.Validate(); err != nil {
 		return fmt.Errorf("policy: %w", err)

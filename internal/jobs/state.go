@@ -67,16 +67,22 @@ func (j *Job) TransitionTo(next Status, now time.Time, reason string) error {
 	if next == StatusFailed && strings.TrimSpace(reason) == "" {
 		return errors.New("failure reason is required when transitioning to failed")
 	}
+
+	candidate := *j
 	if next != StatusFailed && next != j.Status {
-		j.FailureReason = ""
+		candidate.FailureReason = ""
 	}
 	if next == StatusFailed {
-		j.FailureReason = strings.TrimSpace(reason)
+		candidate.FailureReason = strings.TrimSpace(reason)
 	}
 
-	j.Status = next
-	j.UpdatedAt = now.UTC()
-	return j.Validate()
+	candidate.Status = next
+	candidate.UpdatedAt = now.UTC()
+	if err := candidate.Validate(); err != nil {
+		return err
+	}
+	*j = candidate
+	return nil
 }
 
 func (j *Job) Start(now time.Time) error {
@@ -127,8 +133,16 @@ func (j *Job) ApplyProgress(progress Progress, now time.Time) error {
 	if progress.CompletedParts < j.Progress.CompletedParts {
 		return errors.New("completed parts cannot move backwards")
 	}
+	if j.Progress.TotalBytes > 0 && progress.TotalBytes != j.Progress.TotalBytes {
+		return errors.New("total bytes cannot change after being established")
+	}
 
-	j.Progress = progress
-	j.UpdatedAt = now.UTC()
-	return j.Validate()
+	candidate := *j
+	candidate.Progress = progress
+	candidate.UpdatedAt = now.UTC()
+	if err := candidate.Validate(); err != nil {
+		return err
+	}
+	*j = candidate
+	return nil
 }

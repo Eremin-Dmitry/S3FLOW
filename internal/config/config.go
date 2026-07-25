@@ -3,19 +3,23 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 const (
 	AppName = "s3flow"
 
-	envProfile   = "S3FLOW_PROFILE"
-	envStateDir  = "S3FLOW_STATE_DIR"
-	envLogLevel  = "S3FLOW_LOG_LEVEL"
-	envAWSRegion = "AWS_REGION"
+	envProfile     = "S3FLOW_PROFILE"
+	envStateDir    = "S3FLOW_STATE_DIR"
+	envLogLevel    = "S3FLOW_LOG_LEVEL"
+	envAWSRegion   = "AWS_REGION"
+	envS3Endpoint  = "S3FLOW_S3_ENDPOINT"
+	envS3PathStyle = "S3FLOW_S3_PATH_STYLE"
 )
 
 var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -24,19 +28,23 @@ var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 // It must not contain long-lived secrets. AWS credentials are resolved by
 // the AWS SDK credential chain in later milestones.
 type Config struct {
-	Profile   string
-	StateDir  string
-	LogLevel  string
-	AWSRegion string
+	Profile     string
+	StateDir    string
+	LogLevel    string
+	AWSRegion   string
+	S3Endpoint  string
+	S3PathStyle bool
 }
 
 // LoadFromEnvironment reads config from environment variables and applies safe defaults.
 func LoadFromEnvironment() (Config, error) {
 	return Load(map[string]string{
-		envProfile:   os.Getenv(envProfile),
-		envStateDir:  os.Getenv(envStateDir),
-		envLogLevel:  os.Getenv(envLogLevel),
-		envAWSRegion: os.Getenv(envAWSRegion),
+		envProfile:     os.Getenv(envProfile),
+		envStateDir:    os.Getenv(envStateDir),
+		envLogLevel:    os.Getenv(envLogLevel),
+		envAWSRegion:   os.Getenv(envAWSRegion),
+		envS3Endpoint:  os.Getenv(envS3Endpoint),
+		envS3PathStyle: os.Getenv(envS3PathStyle),
 	})
 }
 
@@ -47,12 +55,18 @@ func Load(values map[string]string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	s3PathStyle, err := parseOptionalBool(envS3PathStyle, values[envS3PathStyle])
+	if err != nil {
+		return Config{}, err
+	}
 
 	cfg := Config{
-		Profile:   withDefault(values[envProfile], "default"),
-		StateDir:  stateDir,
-		LogLevel:  normalizeLogLevel(withDefault(values[envLogLevel], "info")),
-		AWSRegion: strings.TrimSpace(values[envAWSRegion]),
+		Profile:     withDefault(values[envProfile], "default"),
+		StateDir:    stateDir,
+		LogLevel:    normalizeLogLevel(withDefault(values[envLogLevel], "info")),
+		AWSRegion:   strings.TrimSpace(values[envAWSRegion]),
+		S3Endpoint:  strings.TrimSpace(values[envS3Endpoint]),
+		S3PathStyle: s3PathStyle,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -75,6 +89,9 @@ func (c Config) Validate() error {
 	}
 	if !isSupportedLogLevel(c.LogLevel) {
 		return fmt.Errorf("unsupported log level %q", c.LogLevel)
+	}
+	if err := validateS3Endpoint(c.S3Endpoint); err != nil {
+		return err
 	}
 	return nil
 }
@@ -124,4 +141,39 @@ func isSupportedLogLevel(level string) bool {
 	default:
 		return false
 	}
+}
+
+func parseOptionalBool(name string, value string) (bool, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false, nil
+	}
+	parsed, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean: %w", name, err)
+	}
+	return parsed, nil
+}
+
+func validateS3Endpoint(endpoint string) error {
+	if endpoint == "" {
+		return nil
+	}
+	parsed, err := url.ParseRequestURI(endpoint)
+	if err != nil {
+		return fmt.Errorf("parse S3 endpoint: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return errors.New("S3 endpoint must use http or https")
+	}
+	if parsed.Host == "" {
+		return errors.New("S3 endpoint must include a host")
+	}
+	if parsed.User != nil {
+		return errors.New("S3 endpoint must not include user info")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("S3 endpoint must not include a query or fragment")
+	}
+	return nil
 }

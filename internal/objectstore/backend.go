@@ -31,13 +31,17 @@ func (r HeadObjectRequest) Validate() error {
 }
 
 type GetObjectRangeRequest struct {
-	Object Object
-	Range  ByteRange
+	Object  Object
+	Range   ByteRange
+	IfMatch string
 }
 
 func (r GetObjectRangeRequest) Validate() error {
 	if err := r.Object.Validate(); err != nil {
 		return err
+	}
+	if strings.TrimSpace(r.IfMatch) != r.IfMatch {
+		return errors.New("If-Match ETag cannot contain surrounding whitespace")
 	}
 	return r.Range.Validate()
 }
@@ -55,7 +59,7 @@ type PutObjectRequest struct {
 }
 
 func (r PutObjectRequest) Validate() error {
-	if err := r.Object.Validate(); err != nil {
+	if err := validateWritableObject(r.Object); err != nil {
 		return err
 	}
 	if r.Body == nil {
@@ -69,6 +73,11 @@ func (r PutObjectRequest) Validate() error {
 	}
 	if err := r.Checksum.Validate(); err != nil {
 		return err
+	}
+	if r.ChecksumAlgorithm != ChecksumNone &&
+		r.Checksum.Algorithm != ChecksumNone &&
+		r.ChecksumAlgorithm != r.Checksum.Algorithm {
+		return errors.New("put object checksum value must match the requested checksum algorithm")
 	}
 	if err := r.Encryption.Validate(); err != nil {
 		return err
@@ -103,7 +112,7 @@ type CreateMultipartUploadRequest struct {
 }
 
 func (r CreateMultipartUploadRequest) Validate() error {
-	if err := r.Object.Validate(); err != nil {
+	if err := validateWritableObject(r.Object); err != nil {
 		return err
 	}
 	if err := r.ChecksumAlgorithm.Validate(); err != nil {
@@ -141,7 +150,7 @@ type UploadPartRequest struct {
 }
 
 func (r UploadPartRequest) Validate() error {
-	if err := r.Object.Validate(); err != nil {
+	if err := validateWritableObject(r.Object); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.UploadID) == "" {
@@ -176,7 +185,7 @@ type ListPartsRequest struct {
 }
 
 func (r ListPartsRequest) Validate() error {
-	if err := r.Object.Validate(); err != nil {
+	if err := validateWritableObject(r.Object); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.UploadID) == "" {
@@ -203,7 +212,7 @@ type CompleteMultipartUploadRequest struct {
 }
 
 func (r CompleteMultipartUploadRequest) Validate() error {
-	if err := r.Object.Validate(); err != nil {
+	if err := validateWritableObject(r.Object); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.UploadID) == "" {
@@ -230,11 +239,21 @@ type AbortMultipartUploadRequest struct {
 }
 
 func (r AbortMultipartUploadRequest) Validate() error {
-	if err := r.Object.Validate(); err != nil {
+	if err := validateWritableObject(r.Object); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.UploadID) == "" {
 		return errors.New("upload id cannot be empty")
+	}
+	return nil
+}
+
+func validateWritableObject(object Object) error {
+	if err := object.Validate(); err != nil {
+		return err
+	}
+	if object.VersionID != "" {
+		return errors.New("write and multipart requests cannot target an object version")
 	}
 	return nil
 }

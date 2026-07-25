@@ -1,6 +1,6 @@
 # s3flow
 
-`s3flow` is a production-oriented S3 transfer client focused on reliable large-object uploads and downloads.
+`s3flow` is an in-development, production-oriented S3 transfer client focused on reliable large-object uploads and downloads.
 
 The project is intentionally built around transfer jobs rather than one-off CRUD commands. The target feature set includes:
 
@@ -12,9 +12,9 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 - observability, metrics and safe logging;
 - AWS S3 support first, with room for S3-compatible backends later.
 
-## Current milestone
+## Current status
 
-Milestone 1: transfer job domain model and storage contracts.
+The repository currently contains the hardened domain and persistence foundation plus an AWS SDK v2 backend. It does not perform end-to-end file transfers yet. The next milestone is durable transfer planning.
 
 Implemented now:
 
@@ -23,19 +23,30 @@ Implemented now:
 - config loading;
 - structured logging with redaction;
 - basic CLI shell;
-- CI pipeline;
+- Linux and macOS CI pipeline;
 - project documentation;
 - durable transfer job domain model;
 - upload/download location validation;
-- lifecycle state machine;
+- lifecycle state machine with atomic validation;
 - progress and transfer policy validation;
-- SQLite-backed job persistence;
+- SQLite-backed job persistence with transactional versioned migrations;
 - S3 URI parser;
-- provider-neutral object store backend interface for future AWS SDK integration.
+- provider-neutral object store backend interface;
+- AWS SDK v2 implementation for object metadata, ranged reads, puts and multipart lifecycle operations;
+- provider-neutral AWS error classification and paginated multipart reconciliation.
+
+Not implemented yet:
+
+- upload/download transfer execution;
+- multipart part persistence, retry and crash recovery;
+- scheduler, TUI, adaptive concurrency and metrics.
+
+See the [roadmap](docs/roadmap.md) and [production-readiness definition](docs/production-readiness.md) for the planned work and completion criteria.
 
 ## Requirements
 
-- Go 1.23+.
+- Go 1.24+.
+- A C toolchain and SQLite development library. The current storage implementation uses CGO and links to the system `libsqlite3`.
 
 ## Build
 
@@ -47,8 +58,10 @@ make build
 ## Test
 
 ```bash
-make test
+make check
 ```
+
+`make check` verifies formatting, runs `go vet`, executes race-enabled tests and builds the CLI.
 
 ## First commands
 
@@ -68,7 +81,9 @@ Environment variables:
 | `S3FLOW_PROFILE` | Logical profile name | `default` |
 | `S3FLOW_STATE_DIR` | Local state directory | OS config dir + `/s3flow` |
 | `S3FLOW_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` |
-| `AWS_REGION` | AWS region for future S3 operations | empty |
+| `AWS_REGION` | AWS region used by the SDK | SDK resolution |
+| `S3FLOW_S3_ENDPOINT` | Optional S3-compatible base endpoint | empty |
+| `S3FLOW_S3_PATH_STYLE` | Use path-style S3 addressing | `false` |
 
 Secrets must not be stored in `s3flow` config. AWS credentials will be resolved through the AWS SDK credential chain in the S3 milestone.
 

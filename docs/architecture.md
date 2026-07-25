@@ -4,6 +4,8 @@
 
 `s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
 
+The current implementation covers the job domain, coarse job persistence, the object-store contract and its AWS SDK v2 implementation. The transfer engine, scheduler and interactive layers remain planned work.
+
 ## High-level components
 
 ```text
@@ -54,7 +56,7 @@ Valid upload jobs use a local source and an S3 destination. Valid download jobs 
 
 ## Persistence
 
-The local state layer stores job snapshots in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
+The local state layer stores job snapshots in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. Schema changes are applied as ordered, transactional migrations. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
 
 The current persistence milestone stores coarse job state only. Multipart upload/download parts will be added as separate tables when the transfer planner is implemented.
 

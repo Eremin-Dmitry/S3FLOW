@@ -89,3 +89,21 @@ func TestProgressValidation(t *testing.T) {
 		t.Fatal("expected impossible progress to be rejected")
 	}
 }
+
+func TestFailedJobValidationRequiresFailureReason(t *testing.T) {
+	job, err := NewTransferJob(
+		"job_test",
+		DirectionUpload,
+		LocalPath("/tmp/source.bin"),
+		S3Object("bucket", "key/source.bin"),
+		time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("NewTransferJob returned error: %v", err)
+	}
+	job.Status = StatusFailed
+
+	if err := job.Validate(); err == nil {
+		t.Fatal("expected failed job without failure reason to be rejected")
+	}
+}
