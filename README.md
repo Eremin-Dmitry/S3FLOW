@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current status
 
-The repository currently contains the hardened domain and persistence foundation, durable transfer planning and an AWS SDK v2 backend. It does not perform end-to-end file transfers yet. The next milestone is the reliable upload engine.
+The repository currently contains the hardened domain and persistence foundation, durable transfer planning, an AWS SDK v2 backend and a reliable upload engine. Upload execution is not connected to the CLI or scheduler yet. The next milestone is the reliable download engine.
 
 Implemented now:
 
@@ -37,13 +37,18 @@ Implemented now:
 - S3 URI parser;
 - provider-neutral object store backend interface;
 - AWS SDK v2 implementation for object metadata, ranged reads, puts and multipart lifecycle operations;
-- provider-neutral AWS error classification and paginated multipart reconciliation.
+- provider-neutral AWS error classification and paginated multipart reconciliation;
+- single-request and concurrent multipart upload execution;
+- SHA-256 verification, conditional destination writes and source identity revalidation;
+- exponential backoff with jitter and durable per-attempt state;
+- multipart resume, lost-response reconciliation and explicit cancellation/abort.
 
 Not implemented yet:
 
-- upload/download transfer execution;
-- retry orchestration and process-boundary crash recovery;
-- scheduler, TUI, adaptive concurrency and metrics.
+- download transfer execution and atomic local-file promotion;
+- CLI/scheduler wiring, lease renewal and process-boundary recovery orchestration;
+- S3-compatible integration tests and real AWS smoke tests;
+- TUI, adaptive concurrency and metrics.
 
 See the [roadmap](docs/roadmap.md) and [production-readiness definition](docs/production-readiness.md) for the planned work and completion criteria.
 

@@ -248,6 +248,39 @@ func TestSaveJobRejectsStaleRevision(t *testing.T) {
 	}
 }
 
+func TestSaveLeasedJobRejectsExpiredLeaseWithoutMutation(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
+	job, err := store.SaveJob(ctx, newUploadJob(t, "job_leased_save", now), 0)
+	if err != nil {
+		t.Fatalf("SaveJob returned error: %v", err)
+	}
+	lease, err := store.AcquireJobLease(ctx, job.ID, "worker-a", time.Second, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("AcquireJobLease returned error: %v", err)
+	}
+	if err := job.Start(now.Add(1500 * time.Millisecond)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if _, err := store.SaveLeasedJob(
+		ctx,
+		lease,
+		job,
+		job.Revision,
+		lease.ExpiresAt,
+	); !errors.Is(err, jobs.ErrLeaseLost) {
+		t.Fatalf("expected ErrLeaseLost, got %v", err)
+	}
+	stored, err := store.FindJobByID(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("FindJobByID returned error: %v", err)
+	}
+	if stored.Status != jobs.StatusPending || stored.Revision != 1 {
+		t.Fatalf("expired leased save mutated job: %+v", stored)
+	}
+}
+
 func TestInitRecordsCurrentSchemaVersion(t *testing.T) {
 	store := newTestStore(t)
 

@@ -48,6 +48,34 @@ func TestPutObjectRejectsMismatchedChecksumAlgorithm(t *testing.T) {
 	}
 }
 
+func TestWriteRequestsRejectConflictingPreconditions(t *testing.T) {
+	put := PutObjectRequest{
+		Object:      NewObject("my-bucket", "path/file.bin"),
+		Body:        strings.NewReader("payload"),
+		SizeBytes:   7,
+		IfMatch:     "etag",
+		IfNoneMatch: "*",
+	}
+	if err := put.Validate(); err == nil {
+		t.Fatal("expected conflicting PutObject preconditions to be rejected")
+	}
+
+	complete := CompleteMultipartUploadRequest{
+		Object:      NewObject("my-bucket", "path/file.bin"),
+		UploadID:    "upload-1",
+		IfMatch:     "etag",
+		IfNoneMatch: "*",
+		Parts: []MultipartPart{{
+			PartNumber: 1,
+			ETag:       "part-etag",
+			SizeBytes:  7,
+		}},
+	}
+	if err := complete.Validate(); err == nil {
+		t.Fatal("expected conflicting multipart completion preconditions to be rejected")
+	}
+}
+
 func TestWriteRequestRejectsVersionID(t *testing.T) {
 	object := NewObject("my-bucket", "path/file.bin")
 	object.VersionID = "version-1"

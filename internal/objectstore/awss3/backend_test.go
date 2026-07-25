@@ -131,7 +131,8 @@ func TestHeadObjectTranslatesRequestAndResponse(t *testing.T) {
 		headObject: func(_ context.Context, input *s3.HeadObjectInput) (*s3.HeadObjectOutput, error) {
 			if sdkaws.ToString(input.Bucket) != "my-bucket" ||
 				sdkaws.ToString(input.Key) != "path/file.bin" ||
-				sdkaws.ToString(input.VersionId) != "requested-version" {
+				sdkaws.ToString(input.VersionId) != "requested-version" ||
+				input.ChecksumMode != types.ChecksumModeEnabled {
 				t.Fatalf("unexpected HeadObject input: %+v", input)
 			}
 			return &s3.HeadObjectOutput{
@@ -240,6 +241,9 @@ func TestPutObjectTranslatesChecksumEncryptionAndMetadata(t *testing.T) {
 			if input.Metadata["purpose"] != "test" || sdkaws.ToInt64(input.ContentLength) != 7 {
 				t.Fatalf("unexpected PutObject input: %+v", input)
 			}
+			if sdkaws.ToString(input.IfNoneMatch) != "*" {
+				t.Fatalf("expected If-None-Match precondition, got %+v", input)
+			}
 			return &s3.PutObjectOutput{
 				ETag:           sdkaws.String("etag"),
 				ChecksumSHA256: sdkaws.String("checksum"),
@@ -253,6 +257,7 @@ func TestPutObjectTranslatesChecksumEncryptionAndMetadata(t *testing.T) {
 		SizeBytes:         7,
 		ChecksumAlgorithm: objectstore.ChecksumSHA256,
 		Checksum:          objectstore.Checksum{Algorithm: objectstore.ChecksumSHA256, Value: "checksum"},
+		IfNoneMatch:       "*",
 		Encryption:        objectstore.Encryption{Mode: objectstore.EncryptionSSEKMS, KMSKeyID: "alias/s3flow"},
 		Metadata:          map[string]string{"purpose": "test"},
 	})
@@ -368,12 +373,14 @@ func TestMultipartLifecycleTranslation(t *testing.T) {
 		Object:   object,
 		UploadID: created.UploadID,
 		Parts:    []objectstore.MultipartPart{partResult.Part},
+		IfMatch:  "destination-etag",
 	})
 	if err != nil {
 		t.Fatalf("CompleteMultipartUpload returned error: %v", err)
 	}
 	if completed.ETag != "final-etag" || completedInput == nil ||
 		len(completedInput.MultipartUpload.Parts) != 1 ||
+		sdkaws.ToString(completedInput.IfMatch) != "destination-etag" ||
 		sdkaws.ToString(completedInput.MultipartUpload.Parts[0].ChecksumCRC32C) != "crc32c" {
 		t.Fatalf("unexpected completed multipart state: result=%+v input=%+v", completed, completedInput)
 	}

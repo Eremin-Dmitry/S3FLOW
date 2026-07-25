@@ -134,6 +134,8 @@ Scope:
 
 ## PR 8: Reliable upload engine
 
+Status: complete.
+
 Scope:
 
 - single-request and multipart upload execution;

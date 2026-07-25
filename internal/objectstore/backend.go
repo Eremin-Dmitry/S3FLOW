@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Backend is the storage contract used by the future transfer engine.
+// Backend is the storage contract used by upload and download transfer engines.
 // Implementations must translate these project-owned types to provider SDK calls.
 type Backend interface {
 	HeadObject(ctx context.Context, req HeadObjectRequest) (ObjectInfo, error)
@@ -52,6 +52,8 @@ type PutObjectRequest struct {
 	SizeBytes          int64
 	ChecksumAlgorithm  ChecksumAlgorithm
 	Checksum           Checksum
+	IfMatch            string
+	IfNoneMatch        string
 	Encryption         Encryption
 	Metadata           map[string]string
 	ContentType        string
@@ -78,6 +80,9 @@ func (r PutObjectRequest) Validate() error {
 		r.Checksum.Algorithm != ChecksumNone &&
 		r.ChecksumAlgorithm != r.Checksum.Algorithm {
 		return errors.New("put object checksum value must match the requested checksum algorithm")
+	}
+	if err := validateWritePreconditions(r.IfMatch, r.IfNoneMatch); err != nil {
+		return err
 	}
 	if err := r.Encryption.Validate(); err != nil {
 		return err
@@ -206,9 +211,11 @@ func (r ListPartsResult) Validate() error {
 }
 
 type CompleteMultipartUploadRequest struct {
-	Object   Object
-	UploadID string
-	Parts    []MultipartPart
+	Object      Object
+	UploadID    string
+	Parts       []MultipartPart
+	IfMatch     string
+	IfNoneMatch string
 }
 
 func (r CompleteMultipartUploadRequest) Validate() error {
@@ -217,6 +224,9 @@ func (r CompleteMultipartUploadRequest) Validate() error {
 	}
 	if strings.TrimSpace(r.UploadID) == "" {
 		return errors.New("upload id cannot be empty")
+	}
+	if err := validateWritePreconditions(r.IfMatch, r.IfNoneMatch); err != nil {
+		return err
 	}
 	return validateCompletedParts(r.Parts)
 }
@@ -254,6 +264,19 @@ func validateWritableObject(object Object) error {
 	}
 	if object.VersionID != "" {
 		return errors.New("write and multipart requests cannot target an object version")
+	}
+	return nil
+}
+
+func validateWritePreconditions(ifMatch string, ifNoneMatch string) error {
+	if strings.TrimSpace(ifMatch) != ifMatch {
+		return errors.New("If-Match ETag cannot contain surrounding whitespace")
+	}
+	if strings.TrimSpace(ifNoneMatch) != ifNoneMatch {
+		return errors.New("If-None-Match value cannot contain surrounding whitespace")
+	}
+	if ifMatch != "" && ifNoneMatch != "" {
+		return errors.New("write request cannot contain both If-Match and If-None-Match")
 	}
 	return nil
 }

@@ -19,6 +19,13 @@ var (
 // Implementations must store enough state to recover unfinished jobs after a crash.
 type Repository interface {
 	SaveJob(ctx context.Context, job Job, expectedRevision int64) (Job, error)
+	SaveLeasedJob(
+		ctx context.Context,
+		lease JobLease,
+		job Job,
+		expectedRevision int64,
+		now time.Time,
+	) (Job, error)
 	FindJobByID(ctx context.Context, id ID) (Job, error)
 	ListJobs(ctx context.Context, filter ListFilter) ([]Job, error)
 	DeleteJob(ctx context.Context, id ID) error
@@ -50,6 +57,7 @@ type Repository interface {
 	AcquireJobLease(ctx context.Context, jobID ID, owner string, ttl time.Duration, now time.Time) (JobLease, error)
 	RenewJobLease(ctx context.Context, lease JobLease, ttl time.Duration, now time.Time) (JobLease, error)
 	ReleaseJobLease(ctx context.Context, lease JobLease) error
+	CheckJobLease(ctx context.Context, lease JobLease, now time.Time) error
 	ListRecoverableJobs(ctx context.Context, now time.Time, limit int) ([]Job, error)
 }
 

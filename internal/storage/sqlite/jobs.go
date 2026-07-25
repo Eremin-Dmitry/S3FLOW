@@ -106,6 +106,71 @@ func (s *Store) SaveJob(ctx context.Context, job jobs.Job, expectedRevision int6
 	return candidate, nil
 }
 
+// SaveLeasedJob compare-and-swaps a worker-owned job while checking its lease
+// in the same SQLite write transaction.
+func (s *Store) SaveLeasedJob(
+	ctx context.Context,
+	lease jobs.JobLease,
+	job jobs.Job,
+	expectedRevision int64,
+	now time.Time,
+) (jobs.Job, error) {
+	if ctx == nil {
+		return jobs.Job{}, errors.New("sqlite context is nil")
+	}
+	if expectedRevision <= 0 || job.Revision != expectedRevision {
+		return jobs.Job{}, errors.New("leased job revision must equal the positive expected revision")
+	}
+	if lease.JobID != job.ID {
+		return jobs.Job{}, errors.New("lease and job ids must match")
+	}
+	if now.IsZero() {
+		return jobs.Job{}, errors.New("leased job save operation time cannot be zero")
+	}
+	now = now.UTC()
+	if job.UpdatedAt.After(now) {
+		return jobs.Job{}, errors.New("leased job update time cannot be in the future")
+	}
+
+	candidate := job
+	candidate.Revision = expectedRevision + 1
+	if err := candidate.Validate(); err != nil {
+		return jobs.Job{}, fmt.Errorf("validate leased job before save: %w", err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.execLocked(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return jobs.Job{}, err
+	}
+	if err := s.assertLeaseLocked(ctx, lease, now); err != nil {
+		return jobs.Job{}, s.rollbackLocked(err)
+	}
+	existing, err := s.findJobByIDLocked(ctx, job.ID)
+	if err != nil {
+		return jobs.Job{}, s.rollbackLocked(err)
+	}
+	if existing.Revision != expectedRevision {
+		return jobs.Job{}, s.rollbackLocked(jobs.ErrConflict)
+	}
+	if existing.Direction != job.Direction ||
+		existing.Source != job.Source ||
+		existing.Destination != job.Destination ||
+		!existing.CreatedAt.Equal(job.CreatedAt) {
+		return jobs.Job{}, s.rollbackLocked(errors.New("immutable job fields cannot be changed"))
+	}
+	if job.UpdatedAt.Before(existing.UpdatedAt) {
+		return jobs.Job{}, s.rollbackLocked(errors.New("job update time cannot move backwards"))
+	}
+	if err := s.updateJobLocked(ctx, candidate, expectedRevision); err != nil {
+		return jobs.Job{}, s.rollbackLocked(err)
+	}
+	if err := s.execLocked(ctx, `COMMIT`); err != nil {
+		return jobs.Job{}, s.rollbackLocked(err)
+	}
+	return candidate, nil
+}
+
 func (s *Store) updateJobLocked(ctx context.Context, job jobs.Job, expectedRevision int64) error {
 	changes, err := s.execChangesLocked(ctx, updateJobSQL, jobUpdateArgs(job, expectedRevision)...)
 	if err != nil {

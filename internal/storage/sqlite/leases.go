@@ -183,6 +183,18 @@ func (s *Store) ReleaseJobLease(ctx context.Context, lease jobs.JobLease) error 
 	return nil
 }
 
+func (s *Store) CheckJobLease(ctx context.Context, lease jobs.JobLease, now time.Time) error {
+	if ctx == nil {
+		return errors.New("sqlite context is nil")
+	}
+	if now.IsZero() {
+		return errors.New("lease check time cannot be zero")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.assertLeaseLocked(ctx, lease, now.UTC())
+}
+
 func (s *Store) ListRecoverableJobs(ctx context.Context, now time.Time, limit int) ([]jobs.Job, error) {
 	if ctx == nil {
 		return nil, errors.New("sqlite context is nil")

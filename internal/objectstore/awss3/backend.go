@@ -25,8 +25,9 @@ func (b *Backend) HeadObject(ctx context.Context, req objectstore.HeadObjectRequ
 	}
 
 	input := &s3.HeadObjectInput{
-		Bucket: sdkaws.String(req.Object.Bucket),
-		Key:    sdkaws.String(req.Object.Key),
+		Bucket:       sdkaws.String(req.Object.Bucket),
+		Key:          sdkaws.String(req.Object.Key),
+		ChecksumMode: types.ChecksumModeEnabled,
 	}
 	if req.Object.VersionID != "" {
 		input.VersionId = sdkaws.String(req.Object.VersionID)
@@ -157,6 +158,8 @@ func (b *Backend) PutObject(ctx context.Context, req objectstore.PutObjectReques
 		ChecksumCRC32C:       checksums.crc32c,
 		ChecksumSHA1:         checksums.sha1,
 		ChecksumSHA256:       checksums.sha256,
+		IfMatch:              optionalString(req.IfMatch),
+		IfNoneMatch:          optionalString(req.IfNoneMatch),
 		ServerSideEncryption: encryption,
 		SSEKMSKeyId:          kmsKeyID,
 		Metadata:             cloneMetadata(req.Metadata),
@@ -370,9 +373,11 @@ func (b *Backend) CompleteMultipartUpload(
 		})
 	}
 	output, err := b.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
-		Bucket:   sdkaws.String(req.Object.Bucket),
-		Key:      sdkaws.String(req.Object.Key),
-		UploadId: sdkaws.String(req.UploadID),
+		Bucket:      sdkaws.String(req.Object.Bucket),
+		Key:         sdkaws.String(req.Object.Key),
+		UploadId:    sdkaws.String(req.UploadID),
+		IfMatch:     optionalString(req.IfMatch),
+		IfNoneMatch: optionalString(req.IfNoneMatch),
 		MultipartUpload: &types.CompletedMultipartUpload{
 			Parts: completedParts,
 		},
@@ -396,6 +401,13 @@ func (b *Backend) CompleteMultipartUpload(
 		return objectstore.CompleteMultipartUploadResult{}, fmt.Errorf("validate AWS S3 complete multipart upload response: %w", err)
 	}
 	return result, nil
+}
+
+func optionalString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return sdkaws.String(value)
 }
 
 func (b *Backend) AbortMultipartUpload(ctx context.Context, req objectstore.AbortMultipartUploadRequest) error {

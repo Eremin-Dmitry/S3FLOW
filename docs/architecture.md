@@ -4,7 +4,7 @@
 
 `s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
 
-The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract and its AWS SDK v2 implementation. The transfer engine, scheduler and interactive layers remain planned work.
+The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract, its AWS SDK v2 implementation and the reliable upload engine. The download engine, scheduler and interactive layers remain planned work.
 
 ## High-level components
 
@@ -30,7 +30,7 @@ CLI / TUI
 
 3. **Cancellation everywhere**
 
-   All network and disk operations must accept `context.Context` once the transfer engine is implemented.
+   Network and disk operations accept `context.Context`. Execution cancellation preserves a known multipart upload for resume; explicit job cancellation aborts it.
 
 4. **Persistence first**
 
@@ -56,14 +56,24 @@ Valid upload jobs use a local source and an S3 destination. Valid download jobs 
 
 ## Persistence
 
-The local state layer stores jobs, immutable endpoint identity snapshots, transfer plans, byte-range parts and worker leases in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. Schema changes are applied as ordered, transactional migrations. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
+The local state layer stores jobs, immutable endpoint identity snapshots, transfer plans, byte-range parts and worker leases in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. Schema changes are applied as ordered, transactional migrations. This keeps the scheduler and transfer engines testable through fake repositories and prevents storage details from leaking into transfer logic.
 
 Jobs, plans and parts use monotonically increasing revisions for compare-and-swap updates. Part state and aggregate job progress are committed in one transaction, so visible progress cannot get ahead of durable execution state. A lease token fences each active worker; expired or missing leases make running and recovering jobs discoverable through a deterministic recovery query.
 
-Transfer plans freeze the source and destination identities before execution. Upload plans record local file size and modification time; download plans record the remote object ETag and optional version ID. Downloads also reserve a temporary local path distinct from the final destination. Resume logic in the transfer engines must revalidate these snapshots before moving bytes.
+Transfer plans freeze the source and destination identities before execution. Upload plans record local file size and modification time; the upload engine verifies them before and after checksum calculation and once more before completion. Download plans record the remote object ETag and optional version ID. Downloads also reserve a temporary local path distinct from the final destination.
 
 ## S3 backend contract
 
-The object store contract lives in `internal/objectstore`. It uses project-owned request and result types for object metadata, ranged reads, single-object puts and multipart upload lifecycle operations. This keeps AWS SDK types isolated from the future transfer engine and allows failure-injection tests through fake backends.
+The object store contract lives in `internal/objectstore`. It uses project-owned request and result types for object metadata, ranged reads, conditional single-object puts and multipart upload lifecycle operations. This keeps AWS SDK types isolated from transfer engines and allows failure-injection tests through fake backends.
 
 S3 URIs are parsed by `pkg/s3uri`. The parser accepts canonical object addresses such as `s3://bucket/key`, rejects credentials/query/fragment data and applies conservative AWS bucket validation.
+
+## Upload engine
+
+`internal/transfer/upload` executes a persisted upload plan. A single planned part uses `PutObject`; larger plans use multipart upload with concurrency capped by the job policy. Every provider request carries a precomputed checksum, while reserved object metadata records the job ID and full source SHA-256 for completion reconciliation.
+
+Each network attempt transitions its durable part through `running` and either `completed` or `failed`. Part state and aggregate progress remain atomic in SQLite. Job transitions use a lease-fenced compare-and-swap transaction, so an expired worker cannot mark a newer worker's job failed.
+
+On resume, the engine lists remote multipart parts and adopts only parts proven by size and checksum. Completed local parts must still match the remote upload. `If-Match` or `If-None-Match` protects final destination replacement. A successfully completed object can be recognized by its reserved metadata after a lost response. Context cancellation leaves a known upload resumable; explicit cancellation aborts it and clears the durable upload ID.
+
+Lease acquisition and renewal are intentionally owned by the future scheduler. The engine validates the supplied token around durable and destructive operations.
