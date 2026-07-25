@@ -1,0 +1,66 @@
+name: S3 Integration
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  minio:
+    name: MinIO end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_REGION: us-east-1
+      S3FLOW_S3_ENDPOINT: http://127.0.0.1:9000
+      S3FLOW_S3_PATH_STYLE: "true"
+      S3FLOW_INTEGRATION_BUCKET: s3flow-integration-${{ github.run_id }}-${{ github.run_attempt }}
+      S3FLOW_INTEGRATION_CREATE_BUCKET: "true"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Install SQLite development library
+        run: sudo apt-get update && sudo apt-get install --yes libsqlite3-dev
+
+      - name: Build pinned MinIO server
+        env:
+          GOBIN: ${{ runner.temp }}/minio-bin
+        run: |
+          mkdir -p "${GOBIN}"
+          go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+
+      - name: Start MinIO
+        run: |
+          mkdir -p "${RUNNER_TEMP}/minio-data"
+          "${RUNNER_TEMP}/minio-bin/minio" server "${RUNNER_TEMP}/minio-data" \
+            >"${RUNNER_TEMP}/minio.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:9000/minio/health/live; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "${RUNNER_TEMP}/minio.log"
+          exit 1
+
+      - name: Run upload/download integration test
+        run: make integration
+
+      - name: Print MinIO log after failure
+        if: failure()
+        run: cat "${RUNNER_TEMP}/minio.log"

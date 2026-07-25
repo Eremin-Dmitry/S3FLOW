@@ -1,0 +1,46 @@
+name: AWS Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      size_bytes:
+        description: Object size used by the multipart round trip
+        required: false
+        default: "68157457"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  round-trip:
+    name: Real AWS S3 round trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: aws-smoke
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      S3FLOW_INTEGRATION_BUCKET: ${{ vars.S3FLOW_SMOKE_BUCKET }}
+      S3FLOW_INTEGRATION_SIZE_BYTES: ${{ inputs.size_bytes }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Install SQLite development library
+        run: sudo apt-get update && sudo apt-get install --yes libsqlite3-dev
+
+      - name: Configure short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.2.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: s3flow-smoke-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Run upload/download smoke test
+        run: make integration

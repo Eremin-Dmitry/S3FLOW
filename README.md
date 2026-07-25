@@ -1,6 +1,9 @@
 # s3flow
 
-`s3flow` is an in-development, production-oriented S3 transfer client focused on reliable large-object uploads and downloads.
+`s3flow` is a production-oriented S3 transfer CLI focused on reliable
+large-object uploads and downloads. The foreground CLI milestone is complete;
+background sessions, the terminal UI, adaptive concurrency and metrics remain
+future work.
 
 The project is intentionally built around transfer jobs rather than one-off CRUD commands. The target feature set includes:
 
@@ -14,7 +17,9 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current status
 
-The repository currently contains the durable transfer foundation, AWS SDK v2 backend, reliable upload/download engines, a lease-renewing scheduler and an operational foreground CLI. The next milestone is production verification, service-level integration tests and release tooling.
+The repository contains the durable transfer foundation, AWS SDK v2 backend,
+reliable upload/download engines, a lease-renewing scheduler, an operational
+foreground CLI and its production-verification and release automation.
 
 Implemented now:
 
@@ -48,19 +53,25 @@ Implemented now:
 - upload/download planning and execution from the CLI;
 - lease renewal, abandoned-job recovery and durable cancellation cleanup;
 - job inspection, pause, resume, cancel and retry commands;
-- progress output, signal-aware pausing and stable exit codes.
+- progress output, signal-aware pausing and stable exit codes;
+- process-boundary crash/restart verification with durable partial recovery;
+- multipart end-to-end testing against a pinned S3-compatible service;
+- an OIDC-based real AWS S3 smoke workflow;
+- module verification, `govulncheck`, dependency review and CodeQL gates;
+- reproducible native Linux/macOS archives and published SHA-256 checksums;
+- installation, operations and security documentation.
 
 Not implemented yet:
 
-- S3-compatible integration tests and real AWS smoke tests;
-- reproducible release packaging and vulnerability gates;
 - background sessions, TUI, adaptive concurrency and metrics.
 
-See the [roadmap](docs/roadmap.md) and [production-readiness definition](docs/production-readiness.md) for the planned work and completion criteria.
+See the [installation guide](docs/installation.md), [operations
+guide](docs/operations.md), [roadmap](docs/roadmap.md) and
+[production-readiness definition](docs/production-readiness.md).
 
 ## Requirements
 
-- Go 1.24+.
+- Go 1.26.5+.
 - A C toolchain and SQLite development library. The current storage implementation uses CGO and links to the system `libsqlite3`.
 
 ## Build
@@ -77,6 +88,15 @@ make check
 ```
 
 `make check` verifies formatting, runs `go vet`, executes race-enabled tests and builds the CLI.
+
+Additional gates:
+
+```bash
+make integration   # requires the documented live S3 test environment
+make security      # requires govulncheck
+make reproducible  # builds twice and compares binaries and archives
+make checksums VERSION=dev
+```
 
 ## First commands
 

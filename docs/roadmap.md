@@ -111,7 +111,7 @@ Scope:
 
 ## PR 6: AWS S3 backend
 
-Status: implementation and unit tests complete; S3-compatible integration tests remain.
+Status: complete, including the S3-compatible integration workflow.
 
 Scope:
 
@@ -166,6 +166,8 @@ Scope:
 - progress output, signals and stable exit codes.
 
 ## PR 11: Production verification and releases
+
+Status: complete.
 
 Scope:
 

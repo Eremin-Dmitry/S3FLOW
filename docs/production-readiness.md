@@ -56,7 +56,9 @@ The complete product additionally includes:
 
 - The SQLite layer links to system `libsqlite3` through CGO.
 - Windows and static builds are not currently supported.
-- The AWS backend is connected to upload and download execution but does not yet have service-level integration tests.
-- The scheduler renews leases and recovers abandoned jobs, but process-boundary crash tests remain part of the production-verification milestone.
+- Release archives are built natively for Linux AMD64, macOS Intel and macOS
+  Apple silicon.
+- Real AWS smoke testing requires the protected GitHub environment documented in
+  the operations guide and must pass before a release candidate is tagged.
 - CLI workers currently run in the foreground; detached background sessions are not implemented.
 - The process/session model for TUI attach/detach must be finalized before that milestone.
