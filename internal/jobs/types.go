@@ -128,8 +128,8 @@ func (s Status) IsTerminal() bool {
 	}
 }
 
-// Progress stores durable, coarse-grained progress that can be shown by CLI/TUI
-// and reconciled with part-level persistence in later milestones.
+// Progress stores the durable aggregate derived from part-level execution state
+// for display by the CLI/TUI and recovery after a restart.
 type Progress struct {
 	TotalBytes       int64
 	TransferredBytes int64
@@ -199,6 +199,7 @@ func (p TransferPolicy) Validate() error {
 // Job is the durable domain object that represents one upload or download.
 type Job struct {
 	ID            ID
+	Revision      int64
 	Direction     Direction
 	Source        Location
 	Destination   Location
@@ -238,6 +239,9 @@ func NewTransferJob(id ID, direction Direction, source Location, destination Loc
 func (j Job) Validate() error {
 	if strings.TrimSpace(string(j.ID)) == "" {
 		return errors.New("job id cannot be empty")
+	}
+	if j.Revision < 0 {
+		return errors.New("job revision cannot be negative")
 	}
 	if err := j.Direction.Validate(); err != nil {
 		return err

@@ -16,66 +16,122 @@ import (
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
 )
 
-const timeLayout = time.RFC3339Nano
+const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
-const upsertJobSQL = `INSERT INTO jobs (
+const insertJobSQL = `INSERT INTO jobs (
 	id, direction,
 	source_kind, source_path, source_bucket, source_key,
 	destination_kind, destination_path, destination_bucket, destination_key,
 	status,
 	total_bytes, transferred_bytes, completed_parts, failed_parts,
 	part_size_bytes, min_concurrency, initial_concurrency, max_concurrency,
-	failure_reason, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET
-	direction = excluded.direction,
-	source_kind = excluded.source_kind,
-	source_path = excluded.source_path,
-	source_bucket = excluded.source_bucket,
-	source_key = excluded.source_key,
-	destination_kind = excluded.destination_kind,
-	destination_path = excluded.destination_path,
-	destination_bucket = excluded.destination_bucket,
-	destination_key = excluded.destination_key,
-	status = excluded.status,
-	total_bytes = excluded.total_bytes,
-	transferred_bytes = excluded.transferred_bytes,
-	completed_parts = excluded.completed_parts,
-	failed_parts = excluded.failed_parts,
-	part_size_bytes = excluded.part_size_bytes,
-	min_concurrency = excluded.min_concurrency,
-	initial_concurrency = excluded.initial_concurrency,
-	max_concurrency = excluded.max_concurrency,
-	failure_reason = excluded.failure_reason,
-	updated_at = excluded.updated_at`
+	failure_reason, created_at, updated_at, revision
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO NOTHING`
 
-// SaveJob inserts or replaces a durable job snapshot.
-func (s *Store) SaveJob(ctx context.Context, job jobs.Job) error {
-	if err := job.Validate(); err != nil {
-		return fmt.Errorf("validate job before save: %w", err)
+const updateJobSQL = `UPDATE jobs SET
+	direction = ?,
+	source_kind = ?,
+	source_path = ?,
+	source_bucket = ?,
+	source_key = ?,
+	destination_kind = ?,
+	destination_path = ?,
+	destination_bucket = ?,
+	destination_key = ?,
+	status = ?,
+	total_bytes = ?,
+	transferred_bytes = ?,
+	completed_parts = ?,
+	failed_parts = ?,
+	part_size_bytes = ?,
+	min_concurrency = ?,
+	initial_concurrency = ?,
+	max_concurrency = ?,
+	failure_reason = ?,
+	updated_at = ?,
+	revision = ?
+WHERE id = ? AND revision = ?`
+
+// SaveJob creates or compare-and-swaps a durable job snapshot. Revision zero
+// means creation; persisted jobs start at revision one.
+func (s *Store) SaveJob(ctx context.Context, job jobs.Job, expectedRevision int64) (jobs.Job, error) {
+	if ctx == nil {
+		return jobs.Job{}, errors.New("sqlite context is nil")
+	}
+	if expectedRevision < 0 || job.Revision != expectedRevision {
+		return jobs.Job{}, errors.New("job revision must equal the expected revision")
 	}
 
-	return s.exec(ctx, upsertJobSQL,
-		string(job.ID), string(job.Direction),
-		string(job.Source.Kind), job.Source.Path, job.Source.Bucket, job.Source.Key,
-		string(job.Destination.Kind), job.Destination.Path, job.Destination.Bucket, job.Destination.Key,
-		string(job.Status),
-		job.Progress.TotalBytes, job.Progress.TransferredBytes, job.Progress.CompletedParts, job.Progress.FailedParts,
-		job.Policy.PartSizeBytes, job.Policy.MinConcurrency, job.Policy.InitialConcurrency, job.Policy.MaxConcurrency,
-		strings.TrimSpace(job.FailureReason), formatTime(job.CreatedAt), formatTime(job.UpdatedAt),
-	)
-}
-
-func (s *Store) FindJobByID(ctx context.Context, id jobs.ID) (jobs.Job, error) {
-	if strings.TrimSpace(string(id)) == "" {
-		return jobs.Job{}, errors.New("job id cannot be empty")
+	candidate := job
+	candidate.Revision = expectedRevision + 1
+	if err := candidate.Validate(); err != nil {
+		return jobs.Job{}, fmt.Errorf("validate job before save: %w", err)
 	}
-
-	query := `SELECT ` + jobColumns + ` FROM jobs WHERE id = ?`
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if expectedRevision == 0 {
+		changes, err := s.execChangesLocked(ctx, insertJobSQL, jobInsertArgs(candidate)...)
+		if err != nil {
+			return jobs.Job{}, err
+		}
+		if changes == 0 {
+			return jobs.Job{}, jobs.ErrConflict
+		}
+		return candidate, nil
+	}
+
+	existing, err := s.findJobByIDLocked(ctx, job.ID)
+	if err != nil {
+		return jobs.Job{}, err
+	}
+	if existing.Revision != expectedRevision {
+		return jobs.Job{}, jobs.ErrConflict
+	}
+	if existing.Direction != job.Direction ||
+		existing.Source != job.Source ||
+		existing.Destination != job.Destination ||
+		!existing.CreatedAt.Equal(job.CreatedAt) {
+		return jobs.Job{}, errors.New("immutable job fields cannot be changed")
+	}
+	if job.UpdatedAt.Before(existing.UpdatedAt) {
+		return jobs.Job{}, errors.New("job update time cannot move backwards")
+	}
+
+	if err := s.updateJobLocked(ctx, candidate, expectedRevision); err != nil {
+		return jobs.Job{}, err
+	}
+	return candidate, nil
+}
+
+func (s *Store) updateJobLocked(ctx context.Context, job jobs.Job, expectedRevision int64) error {
+	changes, err := s.execChangesLocked(ctx, updateJobSQL, jobUpdateArgs(job, expectedRevision)...)
+	if err != nil {
+		return err
+	}
+	if changes == 0 {
+		return jobs.ErrConflict
+	}
+	return nil
+}
+
+func (s *Store) FindJobByID(ctx context.Context, id jobs.ID) (jobs.Job, error) {
+	if ctx == nil {
+		return jobs.Job{}, errors.New("sqlite context is nil")
+	}
+	if strings.TrimSpace(string(id)) == "" {
+		return jobs.Job{}, errors.New("job id cannot be empty")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.findJobByIDLocked(ctx, id)
+}
+
+func (s *Store) findJobByIDLocked(ctx context.Context, id jobs.ID) (jobs.Job, error) {
+	query := `SELECT ` + jobColumns + ` FROM jobs WHERE id = ?`
 	stmt, err := s.prepare(query)
 	if err != nil {
 		return jobs.Job{}, err
@@ -103,6 +159,9 @@ func (s *Store) FindJobByID(ctx context.Context, id jobs.ID) (jobs.Job, error) {
 }
 
 func (s *Store) ListJobs(ctx context.Context, filter jobs.ListFilter) ([]jobs.Job, error) {
+	if ctx == nil {
+		return nil, errors.New("sqlite context is nil")
+	}
 	if err := filter.Validate(); err != nil {
 		return nil, err
 	}
@@ -169,7 +228,7 @@ const jobColumns = `id, direction,
 	status,
 	total_bytes, transferred_bytes, completed_parts, failed_parts,
 	part_size_bytes, min_concurrency, initial_concurrency, max_concurrency,
-	failure_reason, created_at, updated_at`
+	failure_reason, created_at, updated_at, revision`
 
 func scanJob(stmt *C.sqlite3_stmt) (jobs.Job, error) {
 	createdAt, err := parseTime(columnText(stmt, 20))
@@ -212,6 +271,7 @@ func scanJob(stmt *C.sqlite3_stmt) (jobs.Job, error) {
 		FailureReason: columnText(stmt, 19),
 		CreatedAt:     createdAt,
 		UpdatedAt:     updatedAt,
+		Revision:      columnInt64(stmt, 22),
 	}
 	if err := job.Validate(); err != nil {
 		return jobs.Job{}, fmt.Errorf("stored job %q is invalid: %w", job.ID, err)
@@ -226,9 +286,51 @@ func formatTime(t time.Time) string {
 func parseTime(value string) (time.Time, error) {
 	parsed, err := time.Parse(timeLayout, value)
 	if err != nil {
-		return time.Time{}, err
+		parsed, err = time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return time.Time{}, err
+		}
 	}
 	return parsed.UTC(), nil
+}
+
+func formatOptionalTime(value time.Time) string {
+	if value.IsZero() {
+		return ""
+	}
+	return formatTime(value)
+}
+
+func parseOptionalTime(value string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	return parseTime(value)
+}
+
+func jobInsertArgs(job jobs.Job) []any {
+	return []any{
+		string(job.ID), string(job.Direction),
+		string(job.Source.Kind), job.Source.Path, job.Source.Bucket, job.Source.Key,
+		string(job.Destination.Kind), job.Destination.Path, job.Destination.Bucket, job.Destination.Key,
+		string(job.Status),
+		job.Progress.TotalBytes, job.Progress.TransferredBytes, job.Progress.CompletedParts, job.Progress.FailedParts,
+		job.Policy.PartSizeBytes, job.Policy.MinConcurrency, job.Policy.InitialConcurrency, job.Policy.MaxConcurrency,
+		job.FailureReason, formatTime(job.CreatedAt), formatTime(job.UpdatedAt), job.Revision,
+	}
+}
+
+func jobUpdateArgs(job jobs.Job, expectedRevision int64) []any {
+	return []any{
+		string(job.Direction),
+		string(job.Source.Kind), job.Source.Path, job.Source.Bucket, job.Source.Key,
+		string(job.Destination.Kind), job.Destination.Path, job.Destination.Bucket, job.Destination.Key,
+		string(job.Status),
+		job.Progress.TotalBytes, job.Progress.TransferredBytes, job.Progress.CompletedParts, job.Progress.FailedParts,
+		job.Policy.PartSizeBytes, job.Policy.MinConcurrency, job.Policy.InitialConcurrency, job.Policy.MaxConcurrency,
+		job.FailureReason, formatTime(job.UpdatedAt), job.Revision,
+		string(job.ID), expectedRevision,
+	}
 }
 
 func columnText(stmt *C.sqlite3_stmt, index int) string {

@@ -57,5 +57,6 @@ The complete product additionally includes:
 - The SQLite layer links to system `libsqlite3` through CGO.
 - Windows and static builds are not currently supported.
 - The AWS backend is not connected to transfer execution and does not yet have service-level integration tests.
-- Existing persistence stores coarse job snapshots only.
+- Durable plans, parts and leases are implemented, but process-boundary recovery is not connected to a scheduler yet.
+- Upload and download engines do not yet revalidate persisted endpoint identities or execute the durable part plans.
 - The process/session model for TUI attach/detach must be finalized before that milestone.

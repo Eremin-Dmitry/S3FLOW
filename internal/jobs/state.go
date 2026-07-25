@@ -60,6 +60,9 @@ func (j *Job) TransitionTo(next Status, now time.Time, reason string) error {
 	if now.IsZero() {
 		return errors.New("transition time cannot be zero")
 	}
+	if now.UTC().Before(j.UpdatedAt) {
+		return errors.New("transition time cannot move backwards")
+	}
 	if !CanTransition(j.Status, next) {
 		return fmt.Errorf("cannot transition job %s from %s to %s", j.ID, j.Status, next)
 	}
@@ -120,6 +123,9 @@ func (j *Job) ApplyProgress(progress Progress, now time.Time) error {
 	}
 	if now.IsZero() {
 		return errors.New("progress update time cannot be zero")
+	}
+	if now.UTC().Before(j.UpdatedAt) {
+		return errors.New("progress update time cannot move backwards")
 	}
 	if j.Status.IsTerminal() {
 		return fmt.Errorf("cannot update progress for terminal job %s", j.ID)

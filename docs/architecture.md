@@ -4,7 +4,7 @@
 
 `s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
 
-The current implementation covers the job domain, coarse job persistence, the object-store contract and its AWS SDK v2 implementation. The transfer engine, scheduler and interactive layers remain planned work.
+The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract and its AWS SDK v2 implementation. The transfer engine, scheduler and interactive layers remain planned work.
 
 ## High-level components
 
@@ -48,7 +48,7 @@ The domain model deliberately does not import AWS SDK types. A transfer job owns
 - direction: upload or download;
 - source and destination locations;
 - lifecycle status;
-- coarse durable progress;
+- durable aggregate progress derived from part records;
 - transfer policy bounds for future adaptive concurrency.
 
 Valid upload jobs use a local source and an S3 destination. Valid download jobs use an S3 source and a local destination. This keeps invalid transfer plans out of the scheduler and transfer engine.
@@ -56,9 +56,11 @@ Valid upload jobs use a local source and an S3 destination. Valid download jobs 
 
 ## Persistence
 
-The local state layer stores job snapshots in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. Schema changes are applied as ordered, transactional migrations. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
+The local state layer stores jobs, immutable endpoint identity snapshots, transfer plans, byte-range parts and worker leases in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. Schema changes are applied as ordered, transactional migrations. This keeps the future scheduler and transfer engine testable through fake repositories and prevents storage details from leaking into transfer logic.
 
-The current persistence milestone stores coarse job state only. Multipart upload/download parts will be added as separate tables when the transfer planner is implemented.
+Jobs, plans and parts use monotonically increasing revisions for compare-and-swap updates. Part state and aggregate job progress are committed in one transaction, so visible progress cannot get ahead of durable execution state. A lease token fences each active worker; expired or missing leases make running and recovering jobs discoverable through a deterministic recovery query.
+
+Transfer plans freeze the source and destination identities before execution. Upload plans record local file size and modification time; download plans record the remote object ETag and optional version ID. Downloads also reserve a temporary local path distinct from the final destination. Resume logic in the transfer engines must revalidate these snapshots before moving bytes.
 
 ## S3 backend contract
 

@@ -123,6 +123,8 @@ Scope:
 
 ## PR 7: Transfer planning and durable parts
 
+Status: complete.
+
 Scope:
 
 - upload and download planners;

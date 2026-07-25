@@ -190,3 +190,35 @@ func TestApplyProgressRejectsTotalSizeChangeWithoutMutation(t *testing.T) {
 		t.Fatalf("failed progress update mutated job\nbefore: %+v\n after: %+v", before, job)
 	}
 }
+
+func TestJobUpdatesRejectTimestampsBeforeCurrentState(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+	if err := job.Start(now.Add(2 * time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	beforeTransition := job
+	if err := job.Pause(now.Add(time.Second)); err == nil {
+		t.Fatal("expected stale transition time to be rejected")
+	}
+	if !reflect.DeepEqual(job, beforeTransition) {
+		t.Fatalf("stale transition mutated job\nbefore: %+v\n after: %+v", beforeTransition, job)
+	}
+
+	if err := job.ApplyProgress(
+		Progress{TotalBytes: 100, TransferredBytes: 25},
+		now.Add(3*time.Second),
+	); err != nil {
+		t.Fatalf("ApplyProgress returned error: %v", err)
+	}
+	beforeProgress := job
+	if err := job.ApplyProgress(
+		Progress{TotalBytes: 100, TransferredBytes: 50},
+		now.Add(2500*time.Millisecond),
+	); err == nil {
+		t.Fatal("expected stale progress time to be rejected")
+	}
+	if !reflect.DeepEqual(job, beforeProgress) {
+		t.Fatalf("stale progress update mutated job\nbefore: %+v\n after: %+v", beforeProgress, job)
+	}
+}

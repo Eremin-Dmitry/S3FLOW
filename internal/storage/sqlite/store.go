@@ -177,6 +177,21 @@ func (s *Store) execLocked(ctx context.Context, query string, args ...any) error
 	}
 }
 
+func (s *Store) execChangesLocked(ctx context.Context, query string, args ...any) (int64, error) {
+	if err := s.execLocked(ctx, query, args...); err != nil {
+		return 0, err
+	}
+	return int64(C.sqlite3_changes(s.db)), nil
+}
+
+func (s *Store) rollbackLocked(cause error) error {
+	rollbackErr := s.execLocked(context.Background(), `ROLLBACK`)
+	if rollbackErr != nil {
+		return errors.Join(cause, fmt.Errorf("rollback sqlite transaction: %w", rollbackErr))
+	}
+	return cause
+}
+
 func (s *Store) currentSchemaVersion(ctx context.Context) (int, error) {
 	if ctx == nil {
 		return 0, errors.New("sqlite context is nil")

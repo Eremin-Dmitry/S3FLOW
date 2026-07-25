@@ -56,7 +56,9 @@ func TestSaveAndFindJob(t *testing.T) {
 		t.Fatalf("ApplyProgress returned error: %v", err)
 	}
 
-	if err := store.SaveJob(context.Background(), job); err != nil {
+	var err error
+	job, err = store.SaveJob(context.Background(), job, 0)
+	if err != nil {
 		t.Fatalf("SaveJob returned error: %v", err)
 	}
 
@@ -74,13 +76,16 @@ func TestSaveUpdatesExistingJob(t *testing.T) {
 	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	job := newUploadJob(t, "job_update", now)
 
-	if err := store.SaveJob(context.Background(), job); err != nil {
+	var err error
+	job, err = store.SaveJob(context.Background(), job, 0)
+	if err != nil {
 		t.Fatalf("SaveJob returned error: %v", err)
 	}
 	if err := job.Start(now.Add(time.Second)); err != nil {
 		t.Fatalf("Start returned error: %v", err)
 	}
-	if err := store.SaveJob(context.Background(), job); err != nil {
+	job, err = store.SaveJob(context.Background(), job, job.Revision)
+	if err != nil {
 		t.Fatalf("second SaveJob returned error: %v", err)
 	}
 
@@ -106,7 +111,8 @@ func TestPersistenceSurvivesReopen(t *testing.T) {
 	if err := store.Init(ctx); err != nil {
 		t.Fatalf("Init returned error: %v", err)
 	}
-	if err := store.SaveJob(ctx, job); err != nil {
+	job, err = store.SaveJob(ctx, job, 0)
+	if err != nil {
 		t.Fatalf("SaveJob returned error: %v", err)
 	}
 	if err := store.Close(); err != nil {
@@ -153,7 +159,7 @@ func TestListJobsFiltersByStatusAndLimit(t *testing.T) {
 	}
 
 	for _, job := range []jobs.Job{pending, running, failed} {
-		if err := store.SaveJob(ctx, job); err != nil {
+		if _, err := store.SaveJob(ctx, job, 0); err != nil {
 			t.Fatalf("SaveJob(%s) returned error: %v", job.ID, err)
 		}
 	}
@@ -184,13 +190,15 @@ func TestDeleteJob(t *testing.T) {
 	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	job := newUploadJob(t, "job_delete", now)
 
-	if err := store.SaveJob(ctx, job); err != nil {
+	var err error
+	job, err = store.SaveJob(ctx, job, 0)
+	if err != nil {
 		t.Fatalf("SaveJob returned error: %v", err)
 	}
 	if err := store.DeleteJob(ctx, job.ID); err != nil {
 		t.Fatalf("DeleteJob returned error: %v", err)
 	}
-	_, err := store.FindJobByID(ctx, job.ID)
+	_, err = store.FindJobByID(ctx, job.ID)
 	if !errors.Is(err, jobs.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
@@ -199,8 +207,44 @@ func TestDeleteJob(t *testing.T) {
 func TestSaveRejectsInvalidJob(t *testing.T) {
 	store := newTestStore(t)
 	badJob := jobs.Job{ID: "job_bad"}
-	if err := store.SaveJob(context.Background(), badJob); err == nil {
+	if _, err := store.SaveJob(context.Background(), badJob, 0); err == nil {
 		t.Fatal("expected invalid job to be rejected")
+	}
+}
+
+func TestSaveJobRejectsStaleRevision(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
+
+	job, err := store.SaveJob(ctx, newUploadJob(t, "job_conflict", now), 0)
+	if err != nil {
+		t.Fatalf("SaveJob returned error: %v", err)
+	}
+	firstWriter := job
+	staleWriter := job
+
+	if err := firstWriter.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	firstWriter, err = store.SaveJob(ctx, firstWriter, firstWriter.Revision)
+	if err != nil {
+		t.Fatalf("first writer SaveJob returned error: %v", err)
+	}
+
+	if err := staleWriter.Cancel(now.Add(2 * time.Second)); err != nil {
+		t.Fatalf("Cancel returned error: %v", err)
+	}
+	if _, err := store.SaveJob(ctx, staleWriter, staleWriter.Revision); !errors.Is(err, jobs.ErrConflict) {
+		t.Fatalf("expected ErrConflict from stale writer, got %v", err)
+	}
+
+	got, err := store.FindJobByID(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("FindJobByID returned error: %v", err)
+	}
+	if got.Revision != firstWriter.Revision || got.Status != jobs.StatusRunning {
+		t.Fatalf("stale write changed persisted job: %+v", got)
 	}
 }
 
@@ -213,6 +257,76 @@ func TestInitRecordsCurrentSchemaVersion(t *testing.T) {
 	}
 	if got != schemaVersion {
 		t.Fatalf("expected schema version %d, got %d", schemaVersion, got)
+	}
+}
+
+func TestInitMigratesVersionOneJobsToRevisionedStorage(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "version-one.db"))
+	if err != nil {
+		t.Fatalf("Open returned error: %v", err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatalf("Close returned error: %v", err)
+		}
+	}()
+	if err := store.exec(ctx, createSchemaMigrationsTableSQL); err != nil {
+		t.Fatalf("create schema migrations table: %v", err)
+	}
+	if err := store.applyMigration(ctx, migrations[0]); err != nil {
+		t.Fatalf("apply version one migration: %v", err)
+	}
+
+	now := time.Date(2026, 7, 16, 12, 0, 0, 123456789, time.UTC)
+	job := newUploadJob(t, "job_migrated", now)
+	if err := store.exec(
+		ctx,
+		`INSERT INTO jobs (
+			id, direction,
+			source_kind, source_path, source_bucket, source_key,
+			destination_kind, destination_path, destination_bucket, destination_key,
+			status,
+			total_bytes, transferred_bytes, completed_parts, failed_parts,
+			part_size_bytes, min_concurrency, initial_concurrency, max_concurrency,
+			failure_reason, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		string(job.ID),
+		string(job.Direction),
+		string(job.Source.Kind),
+		job.Source.Path,
+		job.Source.Bucket,
+		job.Source.Key,
+		string(job.Destination.Kind),
+		job.Destination.Path,
+		job.Destination.Bucket,
+		job.Destination.Key,
+		string(job.Status),
+		job.Progress.TotalBytes,
+		job.Progress.TransferredBytes,
+		job.Progress.CompletedParts,
+		job.Progress.FailedParts,
+		job.Policy.PartSizeBytes,
+		job.Policy.MinConcurrency,
+		job.Policy.InitialConcurrency,
+		job.Policy.MaxConcurrency,
+		job.FailureReason,
+		job.CreatedAt.Format(time.RFC3339Nano),
+		job.UpdatedAt.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("insert version one job: %v", err)
+	}
+
+	if err := store.Init(ctx); err != nil {
+		t.Fatalf("Init returned error: %v", err)
+	}
+	got, err := store.FindJobByID(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("FindJobByID returned error: %v", err)
+	}
+	job.Revision = 1
+	if !reflect.DeepEqual(got, job) {
+		t.Fatalf("migrated job mismatch\nwant: %+v\n got: %+v", job, got)
 	}
 }
 

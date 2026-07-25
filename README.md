@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current status
 
-The repository currently contains the hardened domain and persistence foundation plus an AWS SDK v2 backend. It does not perform end-to-end file transfers yet. The next milestone is durable transfer planning.
+The repository currently contains the hardened domain and persistence foundation, durable transfer planning and an AWS SDK v2 backend. It does not perform end-to-end file transfers yet. The next milestone is the reliable upload engine.
 
 Implemented now:
 
@@ -28,8 +28,12 @@ Implemented now:
 - durable transfer job domain model;
 - upload/download location validation;
 - lifecycle state machine with atomic validation;
+- revisioned job updates with optimistic concurrency control;
 - progress and transfer policy validation;
 - SQLite-backed job persistence with transactional versioned migrations;
+- durable upload/download plans with source and destination identity snapshots;
+- deterministic part layouts and atomic part/progress persistence;
+- fenced worker leases and abandoned-job recovery queries;
 - S3 URI parser;
 - provider-neutral object store backend interface;
 - AWS SDK v2 implementation for object metadata, ranged reads, puts and multipart lifecycle operations;
@@ -38,7 +42,7 @@ Implemented now:
 Not implemented yet:
 
 - upload/download transfer execution;
-- multipart part persistence, retry and crash recovery;
+- retry orchestration and process-boundary crash recovery;
 - scheduler, TUI, adaptive concurrency and metrics.
 
 See the [roadmap](docs/roadmap.md) and [production-readiness definition](docs/production-readiness.md) for the planned work and completion criteria.
@@ -85,7 +89,7 @@ Environment variables:
 | `S3FLOW_S3_ENDPOINT` | Optional S3-compatible base endpoint | empty |
 | `S3FLOW_S3_PATH_STYLE` | Use path-style S3 addressing | `false` |
 
-Secrets must not be stored in `s3flow` config. AWS credentials will be resolved through the AWS SDK credential chain in the S3 milestone.
+Secrets must not be stored in `s3flow` config. AWS credentials are resolved through the AWS SDK credential chain.
 
 
 ## Job lifecycle
@@ -99,7 +103,7 @@ running -> failed -> recovering -> running
 running|paused|failed|recovering -> cancelled
 ```
 
-`completed` and `cancelled` are terminal states. Progress updates cannot move backwards and cannot be applied to terminal jobs.
+`completed` and `cancelled` are terminal states. Progress and state timestamps cannot move backwards, and progress cannot be applied to terminal jobs. Persisted jobs, plans and parts use revisions to reject stale writers; worker leases fence concurrent execution and expose abandoned running jobs for recovery.
 
 ## S3 object addressing
 
