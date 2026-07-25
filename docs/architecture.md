@@ -4,7 +4,7 @@
 
 `s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
 
-The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract, its AWS SDK v2 implementation and the reliable upload engine. The download engine, scheduler and interactive layers remain planned work.
+The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract, its AWS SDK v2 implementation and reliable upload and download engines. The scheduler and interactive layers remain planned work.
 
 ## High-level components
 
@@ -30,11 +30,11 @@ CLI / TUI
 
 3. **Cancellation everywhere**
 
-   Network and disk operations accept `context.Context`. Execution cancellation preserves a known multipart upload for resume; explicit job cancellation aborts it.
+   Network and disk operations accept `context.Context`. Execution cancellation preserves resumable transfer state; explicit job cancellation aborts a multipart upload or removes a download temporary file.
 
 4. **Persistence first**
 
-   Multipart transfer state must be stored before the system claims progress. This allows recovery after process crashes.
+   Transfer part state must be stored before the system claims progress. This allows recovery after process crashes.
 
 5. **Safe observability**
 
@@ -77,3 +77,11 @@ Each network attempt transitions its durable part through `running` and either `
 On resume, the engine lists remote multipart parts and adopts only parts proven by size and checksum. Completed local parts must still match the remote upload. `If-Match` or `If-None-Match` protects final destination replacement. A successfully completed object can be recognized by its reserved metadata after a lost response. Context cancellation leaves a known upload resumable; explicit cancellation aborts it and clears the durable upload ID.
 
 Lease acquisition and renewal are intentionally owned by the future scheduler. The engine validates the supplied token around durable and destructive operations.
+
+## Download engine
+
+`internal/transfer/download` executes a persisted download plan as bounded concurrent ranged reads. Each range is written at its planned offset in a mode-`0600` temporary regular file located beside the destination, which keeps final promotion on the same filesystem. Ranged requests use the planned object version and `If-Match` ETag, and the source identity is checked with `HeadObject` both before and after data transfer.
+
+A part becomes durable only after its exact byte count and checksum have been written. Resume verifies every completed range in the temporary file, reuses matching data and repairs a corrupted or missing range from the immutable remote identity. Short reads, retryable provider failures and interrupted `running` parts are handled without publishing partial data. A provider full-object checksum, when available, is verified before promotion.
+
+The engine fsyncs the temporary file, rechecks the source, destination and worker lease, and atomically renames the file over the destination. It also recognizes a fully verified destination after a crash between rename and the final job-state transaction. Context cancellation preserves resumable data; explicit job cancellation removes only a verified regular temporary path. Lease acquisition and renewal remain scheduler responsibilities.

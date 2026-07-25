@@ -98,4 +98,20 @@ func TestObjectInfoValidation(t *testing.T) {
 	if err := info.Validate(); err == nil {
 		t.Fatal("expected empty ETag to be rejected")
 	}
+
+	info.ETag = "etag"
+	info.ChecksumType = ChecksumTypeFullObject
+	if err := info.Validate(); err == nil {
+		t.Fatal("expected checksum type without checksum value to be rejected")
+	}
+
+	info.Checksum = Checksum{Algorithm: ChecksumSHA256, Value: "checksum"}
+	if err := info.Validate(); err != nil {
+		t.Fatalf("expected full-object checksum to be valid: %v", err)
+	}
+
+	info.ChecksumType = ChecksumType("future-type")
+	if err := info.Validate(); err == nil {
+		t.Fatal("expected unsupported checksum type to be rejected")
+	}
 }

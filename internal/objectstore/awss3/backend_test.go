@@ -141,6 +141,7 @@ func TestHeadObjectTranslatesRequestAndResponse(t *testing.T) {
 				LastModified:         &lastModified,
 				VersionId:            sdkaws.String("resolved-version"),
 				ChecksumSHA256:       sdkaws.String("sha256"),
+				ChecksumType:         types.ChecksumTypeFullObject,
 				ServerSideEncryption: types.ServerSideEncryptionAwsKms,
 				SSEKMSKeyId:          sdkaws.String("alias/s3flow"),
 				Metadata:             map[string]string{"purpose": "test"},
@@ -155,7 +156,9 @@ func TestHeadObjectTranslatesRequestAndResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HeadObject returned error: %v", err)
 	}
-	if got.Object.VersionID != "resolved-version" || got.Checksum.Algorithm != objectstore.ChecksumSHA256 {
+	if got.Object.VersionID != "resolved-version" ||
+		got.Checksum.Algorithm != objectstore.ChecksumSHA256 ||
+		got.ChecksumType != objectstore.ChecksumTypeFullObject {
 		t.Fatalf("unexpected object info: %+v", got)
 	}
 	if got.Encryption.Mode != objectstore.EncryptionSSEKMS || got.Encryption.KMSKeyID != "alias/s3flow" {

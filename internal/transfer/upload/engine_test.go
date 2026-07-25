@@ -604,6 +604,7 @@ func (b *fakeBackend) PutObject(
 		ETag:          result.ETag,
 		LastModified:  time.Now().UTC(),
 		Checksum:      req.Checksum,
+		ChecksumType:  objectstore.ChecksumTypeFullObject,
 		Encryption:    req.Encryption,
 		Metadata:      copyMetadata(req.Metadata),
 	}
@@ -768,9 +769,10 @@ func (b *fakeBackend) CompleteMultipartUpload(
 		LastModified:  time.Now().UTC(),
 		Checksum: objectstore.Checksum{
 			Algorithm: objectstore.ChecksumSHA256,
-			Value:     session.metadata[MetadataSourceSHA256],
+			Value:     "provider-composite-checksum",
 		},
-		Metadata: copyMetadata(session.metadata),
+		ChecksumType: objectstore.ChecksumTypeComposite,
+		Metadata:     copyMetadata(session.metadata),
 	}
 	delete(b.uploads, req.UploadID)
 	if b.loseCompleteResponse {

@@ -50,6 +50,10 @@ func (b *Backend) HeadObject(ctx context.Context, req objectstore.HeadObjectRequ
 	if err != nil {
 		return objectstore.ObjectInfo{}, err
 	}
+	checksumType, err := checksumTypeFromAWS(output.ChecksumType)
+	if err != nil {
+		return objectstore.ObjectInfo{}, err
+	}
 	object := req.Object
 	if output.VersionId != nil {
 		object.VersionID = sdkaws.ToString(output.VersionId)
@@ -65,8 +69,9 @@ func (b *Backend) HeadObject(ctx context.Context, req objectstore.HeadObjectRequ
 			output.ChecksumSHA1,
 			output.ChecksumSHA256,
 		),
-		Encryption: encryption,
-		Metadata:   cloneMetadata(output.Metadata),
+		ChecksumType: checksumType,
+		Encryption:   encryption,
+		Metadata:     cloneMetadata(output.Metadata),
 	}
 	if err := result.Validate(); err != nil {
 		return objectstore.ObjectInfo{}, fmt.Errorf("validate AWS S3 head object response: %w", err)

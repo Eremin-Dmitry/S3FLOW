@@ -75,6 +75,19 @@ func checksumFromAWS(crc32, crc32c, sha1, sha256 *string) objectstore.Checksum {
 	return objectstore.Checksum{}
 }
 
+func checksumTypeFromAWS(value types.ChecksumType) (objectstore.ChecksumType, error) {
+	switch value {
+	case "":
+		return objectstore.ChecksumTypeUnknown, nil
+	case types.ChecksumTypeFullObject:
+		return objectstore.ChecksumTypeFullObject, nil
+	case types.ChecksumTypeComposite:
+		return objectstore.ChecksumTypeComposite, nil
+	default:
+		return "", fmt.Errorf("AWS S3 returned unsupported checksum type %q", value)
+	}
+}
+
 func encryptionToAWS(encryption objectstore.Encryption) (types.ServerSideEncryption, *string, error) {
 	if err := encryption.Validate(); err != nil {
 		return "", nil, err

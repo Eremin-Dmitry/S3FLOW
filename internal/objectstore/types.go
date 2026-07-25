@@ -81,6 +81,23 @@ func (c Checksum) Validate() error {
 	return nil
 }
 
+type ChecksumType string
+
+const (
+	ChecksumTypeUnknown    ChecksumType = ""
+	ChecksumTypeFullObject ChecksumType = "FULL_OBJECT"
+	ChecksumTypeComposite  ChecksumType = "COMPOSITE"
+)
+
+func (t ChecksumType) Validate() error {
+	switch t {
+	case ChecksumTypeUnknown, ChecksumTypeFullObject, ChecksumTypeComposite:
+		return nil
+	default:
+		return fmt.Errorf("unsupported checksum type %q", t)
+	}
+}
+
 // EncryptionMode covers server-side encryption modes used by AWS S3.
 type EncryptionMode string
 
@@ -212,6 +229,7 @@ type ObjectInfo struct {
 	ETag          string
 	LastModified  time.Time
 	Checksum      Checksum
+	ChecksumType  ChecksumType
 	Encryption    Encryption
 	Metadata      map[string]string
 }
@@ -231,6 +249,12 @@ func (i ObjectInfo) Validate() error {
 	}
 	if err := i.Checksum.Validate(); err != nil {
 		return fmt.Errorf("checksum: %w", err)
+	}
+	if err := i.ChecksumType.Validate(); err != nil {
+		return fmt.Errorf("checksum type: %w", err)
+	}
+	if i.Checksum.Algorithm == ChecksumNone && i.ChecksumType != ChecksumTypeUnknown {
+		return errors.New("checksum type requires a checksum value")
 	}
 	if err := i.Encryption.Validate(); err != nil {
 		return fmt.Errorf("encryption: %w", err)

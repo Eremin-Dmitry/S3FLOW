@@ -71,6 +71,15 @@ func TestNewDownloadTransferPlanRequiresSeparateTemporaryPath(t *testing.T) {
 	); err == nil {
 		t.Fatal("expected destination path to be rejected as temporary path")
 	}
+	if _, _, err := NewTransferPlan(
+		job,
+		source,
+		destination,
+		"/var/tmp/.destination.bin.s3flow-part",
+		now.Add(time.Second),
+	); err == nil {
+		t.Fatal("expected temporary path in another directory to be rejected")
+	}
 
 	plan, _, err := NewTransferPlan(
 		job,

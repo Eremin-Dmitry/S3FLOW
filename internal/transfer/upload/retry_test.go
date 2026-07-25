@@ -12,7 +12,7 @@ import (
 
 func TestRetryPolicyUsesExponentialBackoffAndStops(t *testing.T) {
 	var delays []time.Duration
-	policy, err := (RetryPolicy{
+	policy := RetryPolicy{
 		MaxAttempts: 4,
 		BaseDelay:   10 * time.Millisecond,
 		MaxDelay:    25 * time.Millisecond,
@@ -23,12 +23,13 @@ func TestRetryPolicyUsesExponentialBackoffAndStops(t *testing.T) {
 			delays = append(delays, delay)
 			return nil
 		},
-	}).normalized()
+	}
+	policy, err := normalizeRetryPolicy(policy)
 	if err != nil {
 		t.Fatalf("normalized returned error: %v", err)
 	}
 	attempts := 0
-	err = policy.do(context.Background(), func() error {
+	err = policy.Do(context.Background(), func() error {
 		attempts++
 		return backendError("test", objectstore.ErrorTemporary)
 	})
@@ -45,7 +46,7 @@ func TestRetryPolicyUsesExponentialBackoffAndStops(t *testing.T) {
 }
 
 func TestRetryPolicyDoesNotRetryPermanentOrCancelledErrors(t *testing.T) {
-	policy, err := (RetryPolicy{
+	policy := RetryPolicy{
 		MaxAttempts: 3,
 		BaseDelay:   time.Nanosecond,
 		MaxDelay:    time.Nanosecond,
@@ -54,13 +55,14 @@ func TestRetryPolicyDoesNotRetryPermanentOrCancelledErrors(t *testing.T) {
 			return nil
 		},
 		Jitter: func(time.Duration) time.Duration { return 0 },
-	}).normalized()
+	}
+	policy, err := normalizeRetryPolicy(policy)
 	if err != nil {
 		t.Fatalf("normalized returned error: %v", err)
 	}
 	attempts := 0
 	permanent := backendError("test", objectstore.ErrorPermissionDenied)
-	if err := policy.do(context.Background(), func() error {
+	if err := policy.Do(context.Background(), func() error {
 		attempts++
 		return permanent
 	}); !errors.Is(err, permanent) {
@@ -73,7 +75,7 @@ func TestRetryPolicyDoesNotRetryPermanentOrCancelledErrors(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	attempts = 0
-	if err := policy.do(cancelled, func() error {
+	if err := policy.Do(cancelled, func() error {
 		attempts++
 		return nil
 	}); !errors.Is(err, context.Canceled) {

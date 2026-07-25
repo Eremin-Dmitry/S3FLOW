@@ -58,6 +58,5 @@ The complete product additionally includes:
 - Windows and static builds are not currently supported.
 - The AWS backend is connected to upload execution but does not yet have service-level integration tests.
 - Durable plans, parts and leases are implemented, but process-boundary recovery is not connected to a scheduler yet.
-- The upload engine is not exposed through CLI commands and relies on a future scheduler for lease renewal and worker lifecycle.
-- The download engine does not yet revalidate remote identities or execute ranged part plans.
+- The upload and download engines are not exposed through CLI commands and rely on a future scheduler for lease renewal and worker lifecycle.
 - The process/session model for TUI attach/detach must be finalized before that milestone.

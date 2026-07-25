@@ -162,6 +162,10 @@ func (p TransferPlan) Validate() error {
 		if filepath.Clean(p.TemporaryLocalPath) == filepath.Clean(p.Destination.Location.Path) {
 			return errors.New("download temporary path must differ from destination path")
 		}
+		if filepath.Dir(filepath.Clean(p.TemporaryLocalPath)) !=
+			filepath.Dir(filepath.Clean(p.Destination.Location.Path)) {
+			return errors.New("download temporary path must share the destination directory")
+		}
 	}
 	if p.CreatedAt.IsZero() || p.UpdatedAt.IsZero() {
 		return errors.New("transfer plan timestamps cannot be zero")

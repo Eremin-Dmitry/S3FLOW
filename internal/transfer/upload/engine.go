@@ -57,11 +57,11 @@ func (o Options) normalized() (Options, error) {
 	if err := o.ChecksumAlgorithm.Validate(); err != nil {
 		return Options{}, err
 	}
-	retry, err := o.Retry.normalized()
+	normalizedRetry, err := normalizeRetryPolicy(o.Retry)
 	if err != nil {
 		return Options{}, err
 	}
-	o.Retry = retry
+	o.Retry = normalizedRetry
 	if err := o.Encryption.Validate(); err != nil {
 		return Options{}, err
 	}
@@ -389,7 +389,7 @@ func (x *execution) uploadSingle(ctx context.Context) error {
 		if attempt >= x.engine.options.Retry.MaxAttempts || !retryable(uploadErr) {
 			return uploadErr
 		}
-		if err := x.engine.options.Retry.wait(ctx, attempt); err != nil {
+		if err := x.engine.options.Retry.Wait(ctx, attempt); err != nil {
 			return err
 		}
 	}
@@ -435,7 +435,7 @@ func (x *execution) ensureMultipartUpload(ctx context.Context) error {
 
 func (x *execution) createMultipartUpload(ctx context.Context) error {
 	var result objectstore.CreateMultipartUploadResult
-	err := x.engine.options.Retry.do(ctx, func() error {
+	err := x.engine.options.Retry.Do(ctx, func() error {
 		if err := x.engine.repository.CheckJobLease(ctx, x.lease, x.engine.now()); err != nil {
 			return err
 		}
@@ -483,7 +483,7 @@ func (x *execution) createMultipartUpload(ctx context.Context) error {
 
 func (x *execution) listRemoteParts(ctx context.Context) ([]objectstore.MultipartPart, error) {
 	var result objectstore.ListPartsResult
-	err := x.engine.options.Retry.do(ctx, func() error {
+	err := x.engine.options.Retry.Do(ctx, func() error {
 		var callErr error
 		result, callErr = x.engine.backend.ListParts(ctx, objectstore.ListPartsRequest{
 			Object:   x.object,
@@ -664,7 +664,7 @@ func (x *execution) uploadPart(ctx context.Context, partNumber int) error {
 		if attempt >= x.engine.options.Retry.MaxAttempts || !retryable(uploadErr) {
 			return uploadErr
 		}
-		if err := x.engine.options.Retry.wait(ctx, attempt); err != nil {
+		if err := x.engine.options.Retry.Wait(ctx, attempt); err != nil {
 			return err
 		}
 	}
@@ -677,7 +677,7 @@ func (x *execution) completeMultipart(ctx context.Context) error {
 	}
 	ifMatch, ifNoneMatch := writePreconditions(x.plan.Destination)
 	var result objectstore.CompleteMultipartUploadResult
-	err = x.engine.options.Retry.do(ctx, func() error {
+	err = x.engine.options.Retry.Do(ctx, func() error {
 		if err := x.engine.repository.CheckJobLease(ctx, x.lease, x.engine.now()); err != nil {
 			return err
 		}
@@ -766,7 +766,7 @@ func (x *execution) reconcileCompletedObject(ctx context.Context, remote objects
 
 func (x *execution) headDestination(ctx context.Context) (bool, objectstore.ObjectInfo, error) {
 	var result objectstore.ObjectInfo
-	err := x.engine.options.Retry.do(ctx, func() error {
+	err := x.engine.options.Retry.Do(ctx, func() error {
 		var callErr error
 		result, callErr = x.engine.backend.HeadObject(ctx, objectstore.HeadObjectRequest{Object: x.object})
 		return callErr
@@ -791,7 +791,8 @@ func (x *execution) isOwnCompletedObject(info objectstore.ObjectInfo) bool {
 		metadataValue(info.Metadata, MetadataSourceSHA256) != x.digests.fullSHA256 {
 		return false
 	}
-	if info.Checksum.Algorithm == objectstore.ChecksumSHA256 &&
+	if info.ChecksumType == objectstore.ChecksumTypeFullObject &&
+		info.Checksum.Algorithm == objectstore.ChecksumSHA256 &&
 		info.Checksum.Value != x.digests.fullSHA256 {
 		return false
 	}
@@ -831,7 +832,7 @@ func (x *execution) abortMultipart(ctx context.Context, clearPlan bool) error {
 }
 
 func (x *execution) abortRemoteID(ctx context.Context, uploadID string) error {
-	err := x.engine.options.Retry.do(ctx, func() error {
+	err := x.engine.options.Retry.Do(ctx, func() error {
 		return x.engine.backend.AbortMultipartUpload(ctx, objectstore.AbortMultipartUploadRequest{
 			Object:   x.object,
 			UploadID: uploadID,

@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current status
 
-The repository currently contains the hardened domain and persistence foundation, durable transfer planning, an AWS SDK v2 backend and a reliable upload engine. Upload execution is not connected to the CLI or scheduler yet. The next milestone is the reliable download engine.
+The repository currently contains the hardened domain and persistence foundation, durable transfer planning, an AWS SDK v2 backend and reliable upload and download engines. Transfer execution is not connected to the CLI or scheduler yet. The next milestone is scheduler and operational CLI wiring.
 
 Implemented now:
 
@@ -41,11 +41,13 @@ Implemented now:
 - single-request and concurrent multipart upload execution;
 - SHA-256 verification, conditional destination writes and source identity revalidation;
 - exponential backoff with jitter and durable per-attempt state;
-- multipart resume, lost-response reconciliation and explicit cancellation/abort.
+- multipart resume, lost-response reconciliation and explicit cancellation/abort;
+- bounded parallel ranged downloads into resumable temporary files;
+- remote identity revalidation, per-range checksums and full-object checksum verification;
+- atomic local-file promotion, interrupted-promotion recovery and explicit download cancellation.
 
 Not implemented yet:
 
-- download transfer execution and atomic local-file promotion;
 - CLI/scheduler wiring, lease renewal and process-boundary recovery orchestration;
 - S3-compatible integration tests and real AWS smoke tests;
 - TUI, adaptive concurrency and metrics.

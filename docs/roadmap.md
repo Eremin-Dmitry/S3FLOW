@@ -145,6 +145,8 @@ Scope:
 
 ## PR 9: Reliable download engine
 
+Status: complete.
+
 Scope:
 
 - ranged parallel downloads;
