@@ -369,6 +369,14 @@ func TestListRecoverableJobsExcludesActiveLeases(t *testing.T) {
 	expired := saveActiveJob("job_recover_expired", jobs.StatusRunning, now.Add(-3*time.Second))
 	unleased := saveActiveJob("job_recover_unleased", jobs.StatusRecovering, now.Add(-2*time.Second))
 	active := saveActiveJob("job_recover_active", jobs.StatusRunning, now.Add(-time.Second))
+	cancellingJob := newUploadJob(t, "job_recover_cancelling", now.Add(-time.Minute))
+	if err := cancellingJob.RequestCancel(now.Add(-1500 * time.Millisecond)); err != nil {
+		t.Fatalf("RequestCancel returned error: %v", err)
+	}
+	cancellingJob, err := store.SaveJob(ctx, cancellingJob, 0)
+	if err != nil {
+		t.Fatalf("SaveJob(cancelling) returned error: %v", err)
+	}
 	if _, err := store.AcquireJobLease(ctx, expired.ID, "old-worker", time.Second, now.Add(-2*time.Second)); err != nil {
 		t.Fatalf("AcquireJobLease expired returned error: %v", err)
 	}
@@ -380,7 +388,7 @@ func TestListRecoverableJobsExcludesActiveLeases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListRecoverableJobs returned error: %v", err)
 	}
-	wantIDs := []jobs.ID{expired.ID, unleased.ID}
+	wantIDs := []jobs.ID{expired.ID, unleased.ID, cancellingJob.ID}
 	if len(got) != len(wantIDs) {
 		t.Fatalf("expected %d recoverable jobs, got %+v", len(wantIDs), got)
 	}

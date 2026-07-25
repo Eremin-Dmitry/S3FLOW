@@ -4,7 +4,7 @@
 
 `s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
 
-The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract, its AWS SDK v2 implementation and reliable upload and download engines. The scheduler and interactive layers remain planned work.
+The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract, its AWS SDK v2 implementation, reliable upload/download engines, a lease-renewing scheduler and an operational foreground CLI. Background sessions and the terminal UI remain planned work.
 
 ## High-level components
 
@@ -76,7 +76,7 @@ Each network attempt transitions its durable part through `running` and either `
 
 On resume, the engine lists remote multipart parts and adopts only parts proven by size and checksum. Completed local parts must still match the remote upload. `If-Match` or `If-None-Match` protects final destination replacement. A successfully completed object can be recognized by its reserved metadata after a lost response. Context cancellation leaves a known upload resumable; explicit cancellation aborts it and clears the durable upload ID.
 
-Lease acquisition and renewal are intentionally owned by the future scheduler. The engine validates the supplied token around durable and destructive operations.
+Lease acquisition and renewal are owned by the scheduler. The engine validates the supplied token around durable and destructive operations.
 
 ## Download engine
 
@@ -84,4 +84,16 @@ Lease acquisition and renewal are intentionally owned by the future scheduler. T
 
 A part becomes durable only after its exact byte count and checksum have been written. Resume verifies every completed range in the temporary file, reuses matching data and repairs a corrupted or missing range from the immutable remote identity. Short reads, retryable provider failures and interrupted `running` parts are handled without publishing partial data. A provider full-object checksum, when available, is verified before promotion.
 
-The engine fsyncs the temporary file, rechecks the source, destination and worker lease, and atomically renames the file over the destination. It also recognizes a fully verified destination after a crash between rename and the final job-state transaction. Context cancellation preserves resumable data; explicit job cancellation removes only a verified regular temporary path. Lease acquisition and renewal remain scheduler responsibilities.
+The engine fsyncs the temporary file, rechecks the source, destination and worker lease, and atomically renames the file over the destination. It also recognizes a fully verified destination after a crash between rename and the final job-state transaction. Context cancellation preserves resumable data; explicit job cancellation removes only a verified regular temporary path. Lease acquisition and renewal are scheduler responsibilities.
+
+## Scheduler and recovery
+
+`internal/scheduler` acquires a unique fenced lease before dispatching a persisted plan to its direction-specific engine. A heartbeat extends that lease while a separate poll observes durable pause and cancellation requests. Losing the lease cancels the worker, and every engine mutation still checks the token transactionally.
+
+An interrupted foreground process leaves resumable transfer state and records the job as `paused`. A stale `running` job is moved through `recovering` after a new worker acquires its expired lease. Cancellation first enters the recoverable `cancelling` state; only successful multipart abort or temporary-file removal makes it terminal `cancelled`. This prevents a crash during cleanup from hiding an orphaned resource. `jobs recover` processes abandoned execution and cancellation work, and new transfer commands perform the same recovery scan before planning another job.
+
+## Operational CLI
+
+`internal/app` wires the planner, scheduler and engines into foreground `upload` and `download` commands. The planner freezes local and remote endpoint identities before persisting deterministic parts. `jobs list` and `jobs show` read durable progress, while `pause`, `resume`, `cancel` and `retry` perform validated compare-and-swap lifecycle changes.
+
+SIGINT and SIGTERM cancel active network and disk work, preserve resumable state and produce a stable interrupted exit code. Usage, missing-job, ownership-conflict and transfer failures also have distinct process codes. Progress is emitted from durable job snapshots rather than optimistic byte counters.

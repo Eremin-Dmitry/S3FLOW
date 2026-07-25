@@ -208,7 +208,7 @@ func (s *Store) ListRecoverableJobs(ctx context.Context, now time.Time, limit in
 
 	query := `SELECT ` + jobColumns + `
 		FROM jobs
-		WHERE status IN (?, ?)
+		WHERE status IN (?, ?, ?)
 		AND NOT EXISTS (
 			SELECT 1 FROM job_leases
 			WHERE job_leases.job_id = jobs.id
@@ -218,6 +218,7 @@ func (s *Store) ListRecoverableJobs(ctx context.Context, now time.Time, limit in
 	args := []any{
 		string(jobs.StatusRunning),
 		string(jobs.StatusRecovering),
+		string(jobs.StatusCancelling),
 		formatTime(now.UTC()),
 	}
 	if limit > 0 {

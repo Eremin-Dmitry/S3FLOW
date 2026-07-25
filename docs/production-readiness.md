@@ -56,7 +56,7 @@ The complete product additionally includes:
 
 - The SQLite layer links to system `libsqlite3` through CGO.
 - Windows and static builds are not currently supported.
-- The AWS backend is connected to upload execution but does not yet have service-level integration tests.
-- Durable plans, parts and leases are implemented, but process-boundary recovery is not connected to a scheduler yet.
-- The upload and download engines are not exposed through CLI commands and rely on a future scheduler for lease renewal and worker lifecycle.
+- The AWS backend is connected to upload and download execution but does not yet have service-level integration tests.
+- The scheduler renews leases and recovers abandoned jobs, but process-boundary crash tests remain part of the production-verification milestone.
+- CLI workers currently run in the foreground; detached background sessions are not implemented.
 - The process/session model for TUI attach/detach must be finalized before that milestone.

@@ -14,7 +14,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 ## Current status
 
-The repository currently contains the hardened domain and persistence foundation, durable transfer planning, an AWS SDK v2 backend and reliable upload and download engines. Transfer execution is not connected to the CLI or scheduler yet. The next milestone is scheduler and operational CLI wiring.
+The repository currently contains the durable transfer foundation, AWS SDK v2 backend, reliable upload/download engines, a lease-renewing scheduler and an operational foreground CLI. The next milestone is production verification, service-level integration tests and release tooling.
 
 Implemented now:
 
@@ -44,13 +44,17 @@ Implemented now:
 - multipart resume, lost-response reconciliation and explicit cancellation/abort;
 - bounded parallel ranged downloads into resumable temporary files;
 - remote identity revalidation, per-range checksums and full-object checksum verification;
-- atomic local-file promotion, interrupted-promotion recovery and explicit download cancellation.
+- atomic local-file promotion, interrupted-promotion recovery and explicit download cancellation;
+- upload/download planning and execution from the CLI;
+- lease renewal, abandoned-job recovery and durable cancellation cleanup;
+- job inspection, pause, resume, cancel and retry commands;
+- progress output, signal-aware pausing and stable exit codes.
 
 Not implemented yet:
 
-- CLI/scheduler wiring, lease renewal and process-boundary recovery orchestration;
 - S3-compatible integration tests and real AWS smoke tests;
-- TUI, adaptive concurrency and metrics.
+- reproducible release packaging and vulnerability gates;
+- background sessions, TUI, adaptive concurrency and metrics.
 
 See the [roadmap](docs/roadmap.md) and [production-readiness definition](docs/production-readiness.md) for the planned work and completion criteria.
 
@@ -81,7 +85,30 @@ s3flow help
 s3flow version
 s3flow doctor
 s3flow config show
+s3flow upload ./archive.tar s3://my-bucket/backups/archive.tar
+s3flow download s3://my-bucket/backups/archive.tar ./archive.tar
+s3flow jobs list
+s3flow jobs show <job-id>
+s3flow pause <job-id>
+s3flow resume <job-id>
+s3flow cancel <job-id>
+s3flow retry <job-id>
+s3flow jobs recover
 ```
+
+Transfers run in the foreground. `Ctrl-C` pauses the active job without discarding resumable state. Starting a new transfer first attempts recovery of abandoned `running`, `recovering` and `cancelling` jobs; recovery can also be requested explicitly with `jobs recover`.
+
+Stable process exit codes:
+
+| Code | Meaning |
+| ---: | --- |
+| `0` | Success, including a completed pause/cancel request |
+| `1` | Internal or configuration failure |
+| `2` | Invalid command or arguments |
+| `3` | Job not found |
+| `4` | Revision or worker-lease conflict |
+| `5` | Transfer or cleanup failure |
+| `130` | Interrupted by signal or cancelled context |
 
 ## Configuration
 
@@ -107,10 +134,10 @@ Transfer operations are modeled as durable jobs. The current domain layer suppor
 pending -> running -> completed
 pending -> running -> paused -> running
 running -> failed -> recovering -> running
-running|paused|failed|recovering -> cancelled
+pending|running|paused|failed|recovering -> cancelling -> cancelled
 ```
 
-`completed` and `cancelled` are terminal states. Progress and state timestamps cannot move backwards, and progress cannot be applied to terminal jobs. Persisted jobs, plans and parts use revisions to reject stale writers; worker leases fence concurrent execution and expose abandoned running jobs for recovery.
+`cancelling` remains recoverable until remote multipart or local temporary-file cleanup succeeds. `completed` and `cancelled` are terminal states. Progress and state timestamps cannot move backwards, and progress cannot be applied to terminal jobs. Persisted jobs, plans and parts use revisions to reject stale writers; worker leases fence concurrent execution and expose abandoned work for recovery.
 
 ## S3 object addressing
 

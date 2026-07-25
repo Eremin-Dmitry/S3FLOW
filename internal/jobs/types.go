@@ -106,13 +106,15 @@ const (
 	StatusPaused     Status = "paused"
 	StatusCompleted  Status = "completed"
 	StatusFailed     Status = "failed"
+	StatusCancelling Status = "cancelling"
 	StatusCancelled  Status = "cancelled"
 	StatusRecovering Status = "recovering"
 )
 
 func (s Status) Validate() error {
 	switch s {
-	case StatusPending, StatusRunning, StatusPaused, StatusCompleted, StatusFailed, StatusCancelled, StatusRecovering:
+	case StatusPending, StatusRunning, StatusPaused, StatusCompleted, StatusFailed,
+		StatusCancelling, StatusCancelled, StatusRecovering:
 		return nil
 	default:
 		return fmt.Errorf("unsupported job status %q", s)

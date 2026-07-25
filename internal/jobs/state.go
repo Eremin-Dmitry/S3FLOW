@@ -15,32 +15,40 @@ func CanTransition(from Status, to Status) bool {
 
 	allowed := map[Status]map[Status]bool{
 		StatusPending: {
-			StatusRunning:   true,
-			StatusPaused:    true,
-			StatusFailed:    true,
-			StatusCancelled: true,
+			StatusRunning:    true,
+			StatusPaused:     true,
+			StatusFailed:     true,
+			StatusCancelling: true,
+			StatusCancelled:  true,
 		},
 		StatusRunning: {
 			StatusPaused:     true,
 			StatusCompleted:  true,
 			StatusFailed:     true,
+			StatusCancelling: true,
 			StatusCancelled:  true,
 			StatusRecovering: true,
 		},
 		StatusPaused: {
-			StatusRunning:   true,
-			StatusFailed:    true,
-			StatusCancelled: true,
+			StatusRunning:    true,
+			StatusFailed:     true,
+			StatusCancelling: true,
+			StatusCancelled:  true,
 		},
 		StatusRecovering: {
-			StatusRunning:   true,
-			StatusPaused:    true,
-			StatusFailed:    true,
-			StatusCancelled: true,
+			StatusRunning:    true,
+			StatusPaused:     true,
+			StatusFailed:     true,
+			StatusCancelling: true,
+			StatusCancelled:  true,
 		},
 		StatusFailed: {
 			StatusRecovering: true,
+			StatusCancelling: true,
 			StatusCancelled:  true,
+		},
+		StatusCancelling: {
+			StatusCancelled: true,
 		},
 		StatusCompleted: {},
 		StatusCancelled: {},
@@ -110,6 +118,10 @@ func (j *Job) Fail(now time.Time, reason string) error {
 
 func (j *Job) Cancel(now time.Time) error {
 	return j.TransitionTo(StatusCancelled, now, "")
+}
+
+func (j *Job) RequestCancel(now time.Time) error {
+	return j.TransitionTo(StatusCancelling, now, "")
 }
 
 func (j *Job) MarkRecovering(now time.Time) error {

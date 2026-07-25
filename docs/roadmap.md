@@ -156,6 +156,8 @@ Scope:
 
 ## PR 10: Scheduler and operational CLI
 
+Status: complete.
+
 Scope:
 
 - job scheduler and worker lifecycle;

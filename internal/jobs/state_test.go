@@ -112,6 +112,26 @@ func TestFailedJobCanEnterRecovery(t *testing.T) {
 	}
 }
 
+func TestCancellationRequestRequiresCleanupBeforeTerminalState(t *testing.T) {
+	job := newTestUploadJob(t)
+	now := job.CreatedAt
+	if err := job.Start(now.Add(time.Second)); err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+	if err := job.RequestCancel(now.Add(2 * time.Second)); err != nil {
+		t.Fatalf("RequestCancel returned error: %v", err)
+	}
+	if job.Status != StatusCancelling || job.Status.IsTerminal() {
+		t.Fatalf("cancellation request became terminal before cleanup: %+v", job)
+	}
+	if err := job.Cancel(now.Add(3 * time.Second)); err != nil {
+		t.Fatalf("Cancel returned error: %v", err)
+	}
+	if job.Status != StatusCancelled || !job.Status.IsTerminal() {
+		t.Fatalf("cleanup did not finalize cancellation: %+v", job)
+	}
+}
+
 func TestApplyProgressRejectsRegression(t *testing.T) {
 	job := newTestUploadJob(t)
 	now := job.CreatedAt
