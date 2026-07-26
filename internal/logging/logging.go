@@ -1,7 +1,6 @@
 package logging
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"strings"
@@ -32,15 +31,6 @@ func New(output io.Writer, level string) *slog.Logger {
 	})
 
 	return slog.New(handler)
-}
-
-// WithContext returns a logger enriched with request-scoped fields later in the project.
-// The placeholder keeps the call sites stable while the observability layer evolves.
-func WithContext(ctx context.Context, logger *slog.Logger) *slog.Logger {
-	if logger == nil {
-		return slog.Default()
-	}
-	return logger
 }
 
 func shouldRedact(key string) bool {

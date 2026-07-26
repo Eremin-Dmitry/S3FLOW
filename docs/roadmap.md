@@ -39,7 +39,7 @@ Scope:
 - upload/download source and destination validation;
 - lifecycle state machine;
 - progress validation;
-- transfer policy bounds for future adaptive concurrency;
+- transfer policy bounds for adaptive concurrency;
 - unit tests.
 
 Out of scope:

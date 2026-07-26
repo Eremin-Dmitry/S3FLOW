@@ -28,7 +28,7 @@ var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Config contains process-level configuration for s3flow.
 // It must not contain long-lived secrets. AWS credentials are resolved by
-// the AWS SDK credential chain in later milestones.
+// the AWS SDK credential chain.
 type Config struct {
 	Profile       string
 	StateDir      string
