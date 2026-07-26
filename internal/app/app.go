@@ -17,15 +17,17 @@ import (
 const usage = `s3flow - adaptive S3 transfer client
 
 Usage:
-  s3flow upload <local-path> <s3://bucket/key>
-  s3flow download <s3://bucket/key> <local-path>
+  s3flow upload [--background] <local-path> <s3://bucket/key>
+  s3flow download [--background] <s3://bucket/key> <local-path>
   s3flow jobs list [--status STATUS] [--limit N] [--json]
   s3flow jobs show <job-id> [--json]
   s3flow jobs recover [--limit N]
+  s3flow sessions [--json]
+  s3flow attach <job-id> [--json]
   s3flow pause <job-id>
-  s3flow resume <job-id>
+  s3flow resume [--background] <job-id>
   s3flow cancel <job-id>
-  s3flow retry <job-id>
+  s3flow retry [--background] <job-id>
   s3flow doctor
   s3flow config show
   s3flow version
@@ -123,7 +125,8 @@ func runContext(
 		return nil
 	case "config":
 		return runConfigCommand(args[1:], stdout, cfg)
-	case "upload", "download", "jobs", "pause", "resume", "cancel", "retry":
+	case "upload", "download", "jobs", "sessions", "attach",
+		"pause", "resume", "cancel", "retry", "__worker":
 		store, err := openStore(ctx, cfg)
 		if err != nil {
 			return err

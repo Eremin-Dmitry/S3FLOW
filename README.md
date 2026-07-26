@@ -19,7 +19,8 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 The repository contains the durable transfer foundation, AWS SDK v2 backend,
 reliable upload/download engines, a lease-renewing scheduler, an operational
-foreground CLI and its production-verification and release automation.
+CLI with detachable worker sessions and its production-verification and release
+automation.
 
 Implemented now:
 
@@ -59,11 +60,13 @@ Implemented now:
 - an OIDC-based real AWS S3 smoke workflow;
 - module verification, `govulncheck`, dependency review and CodeQL gates;
 - reproducible native Linux/macOS archives and published SHA-256 checksums;
-- installation, operations and security documentation.
+- installation, operations and security documentation;
+- detached upload/download workers with private session records and logs;
+- live `attach` streaming over a local Unix socket with durable-state fallback.
 
 Not implemented yet:
 
-- background sessions, TUI, adaptive concurrency and metrics.
+- terminal dashboard controls, adaptive concurrency and metrics.
 
 See the [installation guide](docs/installation.md), [operations
 guide](docs/operations.md), [roadmap](docs/roadmap.md) and
@@ -106,7 +109,10 @@ s3flow version
 s3flow doctor
 s3flow config show
 s3flow upload ./archive.tar s3://my-bucket/backups/archive.tar
+s3flow upload --background ./archive.tar s3://my-bucket/backups/archive.tar
 s3flow download s3://my-bucket/backups/archive.tar ./archive.tar
+s3flow sessions
+s3flow attach <job-id>
 s3flow jobs list
 s3flow jobs show <job-id>
 s3flow pause <job-id>
@@ -116,7 +122,13 @@ s3flow retry <job-id>
 s3flow jobs recover
 ```
 
-Transfers run in the foreground. `Ctrl-C` pauses the active job without discarding resumable state. Starting a new transfer first attempts recovery of abandoned `running`, `recovering` and `cancelling` jobs; recovery can also be requested explicitly with `jobs recover`.
+Transfers run in the foreground unless `--background` is supplied. A
+background worker owns the same fenced lease and durable state as a foreground
+worker; `attach` follows its live snapshots and detaches without cancelling the
+job when interrupted. `Ctrl-C` on a foreground transfer pauses it without
+discarding resumable state. Starting a new transfer first attempts recovery of
+abandoned `running`, `recovering` and `cancelling` jobs; recovery can also be
+requested explicitly with `jobs recover`.
 
 Stable process exit codes:
 

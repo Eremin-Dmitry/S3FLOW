@@ -60,5 +60,7 @@ The complete product additionally includes:
   Apple silicon.
 - Real AWS smoke testing requires the protected GitHub environment documented in
   the operations guide and must pass before a release candidate is tagged.
-- CLI workers currently run in the foreground; detached background sessions are not implemented.
-- The process/session model for TUI attach/detach must be finalized before that milestone.
+- Background worker sessions and attach/detach are supported on the currently
+  supported Unix platforms.
+- Interactive terminal controls, adaptive concurrency and the metrics endpoint
+  remain later milestones.

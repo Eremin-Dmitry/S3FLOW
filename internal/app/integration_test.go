@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,6 +154,57 @@ func TestLiveS3UploadDownload(t *testing.T) {
 			uploadOutput.String(),
 			downloadOutput.String(),
 		)
+	}
+
+	backgroundKey := fmt.Sprintf("s3flow-integration/background-%d.bin", time.Now().UTC().UnixNano())
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cleanupCancel()
+		if _, cleanupErr := client.DeleteObject(cleanupCtx, &s3.DeleteObjectInput{
+			Bucket: sdkaws.String(bucket),
+			Key:    sdkaws.String(backgroundKey),
+		}); cleanupErr != nil {
+			t.Errorf("delete background integration object: %v", cleanupErr)
+		}
+	})
+	binaryPath := filepath.Join(directory, "s3flow")
+	build := exec.CommandContext(ctx, "go", "build", "-o", binaryPath, "../../cmd/s3flow")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build integration CLI: %v\n%s", err, output)
+	}
+	background := exec.CommandContext(
+		ctx,
+		binaryPath,
+		"upload",
+		"--background",
+		sourcePath,
+		"s3://"+bucket+"/"+backgroundKey,
+	)
+	backgroundOutput, err := background.CombinedOutput()
+	if err != nil {
+		t.Fatalf("background upload command failed: %v\n%s", err, backgroundOutput)
+	}
+	match := regexp.MustCompile(`created upload job (job_[A-Za-z0-9_-]+)`).FindSubmatch(backgroundOutput)
+	if len(match) != 2 {
+		t.Fatalf("background command did not print a job ID:\n%s", backgroundOutput)
+	}
+	backgroundJobID := string(match[1])
+	attach := exec.CommandContext(ctx, binaryPath, "attach", backgroundJobID)
+	attachOutput, err := attach.CombinedOutput()
+	if err != nil {
+		t.Fatalf("attach command failed: %v\n%s", err, attachOutput)
+	}
+	if !strings.Contains(string(attachOutput), "completed") {
+		t.Fatalf("background upload did not complete:\n%s", attachOutput)
+	}
+	sessions := exec.CommandContext(ctx, binaryPath, "sessions", "--json")
+	sessionsOutput, err := sessions.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sessions command failed: %v\n%s", err, sessionsOutput)
+	}
+	if !strings.Contains(string(sessionsOutput), `"state": "stopped"`) ||
+		!strings.Contains(string(sessionsOutput), backgroundJobID) {
+		t.Fatalf("background session was not persisted:\n%s", sessionsOutput)
 	}
 }
 

@@ -4,7 +4,11 @@
 
 `s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
 
-The current implementation covers the job domain, revisioned job and part persistence, durable transfer planning, worker leases, recovery queries, the object-store contract, its AWS SDK v2 implementation, reliable upload/download engines, a lease-renewing scheduler and an operational foreground CLI. Background sessions and the terminal UI remain planned work.
+The current implementation covers the job domain, revisioned job and part
+persistence, durable transfer planning, worker leases, recovery queries, the
+object-store contract, its AWS SDK v2 implementation, reliable upload/download
+engines, a lease-renewing scheduler and an operational CLI with detachable
+worker sessions. The terminal dashboard remains planned work.
 
 ## High-level components
 
@@ -97,3 +101,18 @@ An interrupted foreground process leaves resumable transfer state and records th
 `internal/app` wires the planner, scheduler and engines into foreground `upload` and `download` commands. The planner freezes local and remote endpoint identities before persisting deterministic parts. `jobs list` and `jobs show` read durable progress, while `pause`, `resume`, `cancel` and `retry` perform validated compare-and-swap lifecycle changes.
 
 SIGINT and SIGTERM cancel active network and disk work, preserve resumable state and produce a stable interrupted exit code. Usage, missing-job, ownership-conflict and transfer failures also have distinct process codes. Progress is emitted from durable job snapshots rather than optimistic byte counters.
+
+## Background sessions
+
+`--background` starts the planned job in a new process session and immediately
+returns control to the caller. The worker reopens the same SQLite database,
+acquires the normal fenced job lease and uses the same scheduler and transfer
+engines as foreground execution.
+
+Session metadata and logs live in a mode-`0700` directory beneath the configured
+state directory. Records are written atomically under a cross-process file lock.
+Live snapshots are broadcast over a mode-`0600` Unix socket whose short,
+profile-specific name is derived with SHA-256. `attach` follows that socket
+without taking job ownership. If a fast job has already exited, it falls back
+to the final durable SQLite snapshot. A stopped record remains available for
+diagnosis and a new session may be created for a valid resume or retry.

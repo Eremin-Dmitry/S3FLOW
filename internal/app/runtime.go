@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/config"
@@ -12,6 +13,7 @@ import (
 	"github.com/Eremin-Dmitry/s3flow/internal/objectstore"
 	"github.com/Eremin-Dmitry/s3flow/internal/objectstore/awss3"
 	"github.com/Eremin-Dmitry/s3flow/internal/scheduler"
+	"github.com/Eremin-Dmitry/s3flow/internal/session"
 	"github.com/Eremin-Dmitry/s3flow/internal/storage/sqlite"
 	"github.com/Eremin-Dmitry/s3flow/internal/transfer/download"
 	"github.com/Eremin-Dmitry/s3flow/internal/transfer/planner"
@@ -21,9 +23,10 @@ import (
 type backendLoader func(context.Context, config.Config) (objectstore.Backend, error)
 
 type runtime struct {
-	store     *sqlite.Store
-	planner   *planner.Planner
-	scheduler *scheduler.Scheduler
+	store            *sqlite.Store
+	planner          *planner.Planner
+	scheduler        *scheduler.Scheduler
+	launchBackground func(context.Context, jobs.ID) (session.Record, error)
 }
 
 func openStore(ctx context.Context, cfg config.Config) (*sqlite.Store, error) {
@@ -81,6 +84,24 @@ func newRuntime(
 		store:     store,
 		planner:   transferPlanner,
 		scheduler: jobScheduler,
+		launchBackground: func(launchCtx context.Context, jobID jobs.ID) (session.Record, error) {
+			registry, err := session.NewRegistry(cfg.StateDir)
+			if err != nil {
+				return session.Record{}, err
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				return session.Record{}, fmt.Errorf("resolve s3flow executable: %w", err)
+			}
+			return session.Launch(
+				launchCtx,
+				registry,
+				jobID,
+				executable,
+				os.Environ(),
+				time.Now().UTC(),
+			)
+		},
 	}, nil
 }
 

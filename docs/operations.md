@@ -48,12 +48,26 @@ s3flow jobs list
 s3flow jobs show <job-id>
 ```
 
-Transfers currently run in the foreground. Pressing `Ctrl-C` pauses an active
-job after durable state has been written. Resume it with:
+Transfers run in the foreground by default. Pressing `Ctrl-C` pauses an active
+foreground job after durable state has been written. Resume it with:
 
 ```bash
 s3flow resume <job-id>
 ```
+
+For a detached worker:
+
+```bash
+s3flow upload --background ./archive.tar s3://my-bucket/archive.tar
+s3flow sessions
+s3flow attach <job-id>
+```
+
+Interrupting `attach` only detaches the viewer; it does not signal the worker.
+Session records and logs are stored under `<S3FLOW_STATE_DIR>/sessions`. Use
+the `log_path` from `s3flow sessions --json` when a worker fails before it can
+publish a live snapshot. A paused or failed job can be restarted in another
+detached worker with `resume --background` or `retry --background`.
 
 Use `retry` only for a job in `failed` state. Use `cancel` when remote multipart
 state or a local temporary file should be cleaned up:

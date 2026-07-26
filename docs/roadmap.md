@@ -177,11 +177,29 @@ Scope:
 - reproducible cross-platform release artifacts and checksums;
 - installation and operations documentation.
 
-## PR 12+: Full terminal experience
+## PR 12: Background sessions
+
+Status: complete.
 
 Scope:
 
 - background sessions and attach/detach protocol;
+- background resume and retry.
+
+## PR 13: Terminal dashboard
+
+Scope:
+
 - TUI;
+
+## PR 14: Adaptive transfer control
+
+Scope:
+
 - adaptive concurrency;
+
+## PR 15: Metrics and observability
+
+Scope:
+
 - metrics and expanded observability.

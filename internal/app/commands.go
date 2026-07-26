@@ -40,6 +40,19 @@ func runOperationalCommand(
 		}
 	case "pause":
 		return runPauseCommand(ctx, args[1:], stdout, store)
+	case "sessions":
+		return runSessionsCommand(ctx, args[1:], stdout, cfg)
+	case "attach":
+		return runAttachCommand(ctx, args[1:], stdout, cfg, store)
+	case "__worker":
+		return runWorkerCommand(
+			ctx,
+			args[1:],
+			logger,
+			cfg,
+			store,
+			loadBackend,
+		)
 	}
 
 	reporter := newProgressReporter(stdout)
@@ -79,12 +92,16 @@ func runCreateTransfer(
 	rt *runtime,
 	direction jobs.Direction,
 ) error {
-	if len(args) != 2 {
+	flags := flag.NewFlagSet(string(direction), flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	background := flags.Bool("background", false, "run in a detached worker")
+	if err := flags.Parse(args); err != nil || len(flags.Args()) != 2 {
 		if direction == jobs.DirectionUpload {
-			return usageError("usage: s3flow upload <local-path> <s3://bucket/key>")
+			return usageError("usage: s3flow upload [--background] <local-path> <s3://bucket/key>")
 		}
-		return usageError("usage: s3flow download <s3://bucket/key> <local-path>")
+		return usageError("usage: s3flow download [--background] <s3://bucket/key> <local-path>")
 	}
+	args = flags.Args()
 	recoverJobs(ctx, logger, rt.scheduler)
 	if err := ctx.Err(); err != nil {
 		return exitError(ExitInterrupted, err)
@@ -127,6 +144,23 @@ func runCreateTransfer(
 		return exitError(ExitTransfer, fmt.Errorf("create %s job: %w", direction, err))
 	}
 	_, _ = fmt.Fprintf(stdout, "created %s job %s\n", direction, job.ID)
+	if *background {
+		record, launchErr := rt.launchBackground(ctx, job.ID)
+		if launchErr != nil {
+			return exitError(
+				ExitTransfer,
+				fmt.Errorf("start background job %s: %w", job.ID, launchErr),
+			)
+		}
+		_, _ = fmt.Fprintf(
+			stdout,
+			"job %s running in background process %d\nattach with: s3flow attach %s\n",
+			job.ID,
+			record.PID,
+			job.ID,
+		)
+		return nil
+	}
 	return runScheduled(ctx, stdout, rt, job.ID)
 }
 
@@ -207,10 +241,13 @@ func runResumeOrRetry(
 	if required == jobs.StatusFailed {
 		command = "retry"
 	}
-	if len(args) != 1 {
-		return usageError("usage: s3flow %s <job-id>", command)
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	background := flags.Bool("background", false, "run in a detached worker")
+	if err := flags.Parse(args); err != nil || len(flags.Args()) != 1 {
+		return usageError("usage: s3flow %s [--background] <job-id>", command)
 	}
-	job, err := rt.store.FindJobByID(ctx, jobs.ID(args[0]))
+	job, err := rt.store.FindJobByID(ctx, jobs.ID(flags.Args()[0]))
 	if err != nil {
 		return classifyRepositoryError(err)
 	}
@@ -219,6 +256,23 @@ func runResumeOrRetry(
 			ExitConflict,
 			fmt.Errorf("job %s is %s, expected %s", job.ID, job.Status, required),
 		)
+	}
+	if *background {
+		record, launchErr := rt.launchBackground(ctx, job.ID)
+		if launchErr != nil {
+			return exitError(
+				ExitTransfer,
+				fmt.Errorf("start background job %s: %w", job.ID, launchErr),
+			)
+		}
+		_, _ = fmt.Fprintf(
+			stdout,
+			"job %s running in background process %d\nattach with: s3flow attach %s\n",
+			job.ID,
+			record.PID,
+			job.ID,
+		)
+		return nil
 	}
 	return runScheduled(ctx, stdout, rt, job.ID)
 }
