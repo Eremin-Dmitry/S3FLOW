@@ -8,7 +8,8 @@ The current implementation covers the job domain, revisioned job and part
 persistence, durable transfer planning, worker leases, recovery queries, the
 object-store contract, its AWS SDK v2 implementation, reliable upload/download
 engines, a lease-renewing scheduler and an operational CLI with detachable
-worker sessions. The terminal dashboard remains planned work.
+worker sessions and a terminal dashboard. Adaptive control and metrics remain
+planned work.
 
 ## High-level components
 
@@ -116,3 +117,17 @@ profile-specific name is derived with SHA-256. `attach` follows that socket
 without taking job ownership. If a fast job has already exited, it falls back
 to the final durable SQLite snapshot. A stopped record remains available for
 diagnosis and a new session may be created for a valid resume or retry.
+
+## Terminal dashboard
+
+`internal/tui` is a terminal renderer and event loop over the same repository
+and session registry used by the CLI. It does not cache authoritative progress:
+each refresh reads durable job snapshots and correlates them with session
+records. Selection follows the job ID when result ordering changes.
+
+Interactive mode uses a private alternate screen and raw input, restoring the
+terminal on every normal, error and signal exit. Arrow keys or `j`/`k` move the
+selection. Lifecycle keys call the existing pause, background resume/retry and
+cancel application paths, so TUI actions keep the same validation, leases and
+exit semantics as CLI commands. One-shot rendering is available without a TTY
+for diagnostics and automation.

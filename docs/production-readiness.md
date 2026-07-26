@@ -62,5 +62,4 @@ The complete product additionally includes:
   the operations guide and must pass before a release candidate is tagged.
 - Background worker sessions and attach/detach are supported on the currently
   supported Unix platforms.
-- Interactive terminal controls, adaptive concurrency and the metrics endpoint
-  remain later milestones.
+- Adaptive concurrency and the metrics endpoint remain later milestones.

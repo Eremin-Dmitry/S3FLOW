@@ -1,9 +1,9 @@
 # s3flow
 
 `s3flow` is a production-oriented S3 transfer CLI focused on reliable
-large-object uploads and downloads. The foreground CLI milestone is complete;
-background sessions, the terminal UI, adaptive concurrency and metrics remain
-future work.
+large-object uploads and downloads. Foreground and background transfers,
+attach/detach and the terminal dashboard are implemented; adaptive concurrency
+and metrics remain the final planned milestones.
 
 The project is intentionally built around transfer jobs rather than one-off CRUD commands. The target feature set includes:
 
@@ -19,8 +19,8 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 
 The repository contains the durable transfer foundation, AWS SDK v2 backend,
 reliable upload/download engines, a lease-renewing scheduler, an operational
-CLI with detachable worker sessions and its production-verification and release
-automation.
+CLI with detachable worker sessions, a terminal dashboard and its
+production-verification and release automation.
 
 Implemented now:
 
@@ -62,11 +62,13 @@ Implemented now:
 - reproducible native Linux/macOS archives and published SHA-256 checksums;
 - installation, operations and security documentation;
 - detached upload/download workers with private session records and logs;
-- live `attach` streaming over a local Unix socket with durable-state fallback.
+- live `attach` streaming over a local Unix socket with durable-state fallback;
+- full-screen terminal dashboard with live jobs, session state and lifecycle
+  controls.
 
 Not implemented yet:
 
-- terminal dashboard controls, adaptive concurrency and metrics.
+- adaptive concurrency and metrics.
 
 See the [installation guide](docs/installation.md), [operations
 guide](docs/operations.md), [roadmap](docs/roadmap.md) and
@@ -113,6 +115,7 @@ s3flow upload --background ./archive.tar s3://my-bucket/backups/archive.tar
 s3flow download s3://my-bucket/backups/archive.tar ./archive.tar
 s3flow sessions
 s3flow attach <job-id>
+s3flow tui
 s3flow jobs list
 s3flow jobs show <job-id>
 s3flow pause <job-id>
@@ -129,6 +132,10 @@ job when interrupted. `Ctrl-C` on a foreground transfer pauses it without
 discarding resumable state. Starting a new transfer first attempts recovery of
 abandoned `running`, `recovering` and `cancelling` jobs; recovery can also be
 requested explicitly with `jobs recover`.
+
+`s3flow tui` opens the live terminal dashboard. Use the arrow keys or `j`/`k`
+to select a job, `p` to pause, `r` to resume or retry, `c` to cancel and `q` to
+detach. `s3flow tui --once --no-color` renders a plain, script-friendly snapshot.
 
 Stable process exit codes:
 

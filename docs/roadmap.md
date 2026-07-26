@@ -188,9 +188,13 @@ Scope:
 
 ## PR 13: Terminal dashboard
 
+Status: complete.
+
 Scope:
 
-- TUI;
+- full-screen live TUI;
+- keyboard navigation and lifecycle controls;
+- non-interactive one-shot rendering.
 
 ## PR 14: Adaptive transfer control
 

@@ -155,6 +155,35 @@ func TestDownloadCommandRunsEndToEnd(t *testing.T) {
 	}
 }
 
+func TestTUIOnceRendersPersistedJobsWithoutLoadingBackend(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("S3FLOW_STATE_DIR", stateDir)
+	backend := newAppBackend()
+	job := createPlannedAppUpload(t, stateDir, backend)
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	err := runContext(
+		context.Background(),
+		[]string{"tui", "--once", "--no-color"},
+		&stdout,
+		&stderr,
+		build.Info{Version: "test"},
+		func(context.Context, config.Config) (objectstore.Backend, error) {
+			t.Fatal("one-shot TUI unexpectedly loaded AWS backend")
+			return nil, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("tui --once returned error: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "s3flow transfers") ||
+		!strings.Contains(stdout.String(), string(job.ID)[:8]) ||
+		!strings.Contains(stdout.String(), "pending") {
+		t.Fatalf("unexpected TUI output:\n%s", stdout.String())
+	}
+}
+
 func TestInterruptedUploadPausesAndResumeCompletes(t *testing.T) {
 	stateDir := t.TempDir()
 	t.Setenv("S3FLOW_STATE_DIR", stateDir)

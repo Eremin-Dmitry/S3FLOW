@@ -24,6 +24,7 @@ Usage:
   s3flow jobs recover [--limit N]
   s3flow sessions [--json]
   s3flow attach <job-id> [--json]
+  s3flow tui [--interval DURATION] [--no-color] [--once]
   s3flow pause <job-id>
   s3flow resume [--background] <job-id>
   s3flow cancel <job-id>
@@ -125,7 +126,7 @@ func runContext(
 		return nil
 	case "config":
 		return runConfigCommand(args[1:], stdout, cfg)
-	case "upload", "download", "jobs", "sessions", "attach",
+	case "upload", "download", "jobs", "sessions", "attach", "tui",
 		"pause", "resume", "cancel", "retry", "__worker":
 		store, err := openStore(ctx, cfg)
 		if err != nil {

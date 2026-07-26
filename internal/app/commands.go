@@ -44,6 +44,8 @@ func runOperationalCommand(
 		return runSessionsCommand(ctx, args[1:], stdout, cfg)
 	case "attach":
 		return runAttachCommand(ctx, args[1:], stdout, cfg, store)
+	case "tui":
+		return runTUICommand(ctx, args[1:], stdout, cfg, store, loadBackend)
 	case "__worker":
 		return runWorkerCommand(
 			ctx,

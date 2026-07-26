@@ -69,6 +69,21 @@ the `log_path` from `s3flow sessions --json` when a worker fails before it can
 publish a live snapshot. A paused or failed job can be restarted in another
 detached worker with `resume --background` or `retry --background`.
 
+The terminal dashboard combines durable jobs and worker sessions:
+
+```bash
+s3flow tui
+```
+
+Controls are shown on screen: arrow keys or `j`/`k` select, `p` pauses, `r`
+resumes or retries in a new background worker, `c` cancels and `q` detaches.
+Terminal state is restored when the dashboard exits. For logs, pipes or a quick
+support snapshot, use:
+
+```bash
+s3flow tui --once --no-color
+```
+
 Use `retry` only for a job in `failed` state. Use `cancel` when remote multipart
 state or a local temporary file should be cleaned up:
 
