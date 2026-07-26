@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Eremin-Dmitry/s3flow/internal/build"
 	"github.com/Eremin-Dmitry/s3flow/internal/config"
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
 	"github.com/Eremin-Dmitry/s3flow/internal/scheduler"
@@ -29,6 +30,7 @@ func runOperationalCommand(
 	cfg config.Config,
 	store *sqlite.Store,
 	loadBackend backendLoader,
+	info build.Info,
 ) error {
 	switch args[0] {
 	case "jobs":
@@ -45,7 +47,9 @@ func runOperationalCommand(
 	case "attach":
 		return runAttachCommand(ctx, args[1:], stdout, cfg, store)
 	case "tui":
-		return runTUICommand(ctx, args[1:], stdout, cfg, store, loadBackend)
+		return runTUICommand(ctx, args[1:], stdout, logger, cfg, store, loadBackend)
+	case "metrics":
+		return runMetricsCommand(ctx, args[1:], stdout, logger, cfg, store, info)
 	case "__worker":
 		return runWorkerCommand(
 			ctx,
@@ -63,7 +67,9 @@ func runOperationalCommand(
 		cfg,
 		store,
 		loadBackend,
+		logger,
 		reporter.Report,
+		adaptiveLogObserver(logger, nil),
 	)
 	if err != nil {
 		return err
@@ -146,6 +152,13 @@ func runCreateTransfer(
 		return exitError(ExitTransfer, fmt.Errorf("create %s job: %w", direction, err))
 	}
 	_, _ = fmt.Fprintf(stdout, "created %s job %s\n", direction, job.ID)
+	logger.Info(
+		"transfer job created",
+		"job_id", job.ID,
+		"direction", direction,
+		"background", *background,
+		"total_bytes", job.Progress.TotalBytes,
+	)
 	if *background {
 		record, launchErr := rt.launchBackground(ctx, job.ID)
 		if launchErr != nil {
@@ -161,6 +174,11 @@ func runCreateTransfer(
 			record.PID,
 			job.ID,
 		)
+		rt.logger.Info(
+			"background transfer launched",
+			"job_id", job.ID,
+			"pid", record.PID,
+		)
 		return nil
 	}
 	return runScheduled(ctx, stdout, rt, job.ID)
@@ -172,19 +190,29 @@ func runScheduled(
 	rt *runtime,
 	jobID jobs.ID,
 ) error {
+	rt.logger.Info("transfer execution started", "job_id", jobID)
 	err := rt.scheduler.Run(ctx, jobID)
 	switch {
 	case err == nil:
 		job, findErr := rt.store.FindJobByID(context.WithoutCancel(ctx), jobID)
 		if findErr == nil {
 			_, _ = fmt.Fprintf(stdout, "job %s %s\n", job.ID, job.Status)
+			rt.logger.Info(
+				"transfer execution finished",
+				"job_id", job.ID,
+				"direction", job.Direction,
+				"status", job.Status,
+				"transferred_bytes", job.Progress.TransferredBytes,
+			)
 		}
 		return findErr
 	case errors.Is(err, scheduler.ErrPaused):
 		_, _ = fmt.Fprintf(stdout, "job %s paused\n", jobID)
+		rt.logger.Info("transfer execution paused", "job_id", jobID)
 		return nil
 	case errors.Is(err, scheduler.ErrCancelled):
 		_, _ = fmt.Fprintf(stdout, "job %s cancelled\n", jobID)
+		rt.logger.Info("transfer execution cancelled", "job_id", jobID)
 		return nil
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		cause := ctx.Err()
@@ -197,8 +225,10 @@ func runScheduled(
 	case errors.Is(err, jobs.ErrLeaseHeld),
 		errors.Is(err, jobs.ErrLeaseLost),
 		errors.Is(err, jobs.ErrConflict):
+		rt.logger.Warn("transfer ownership conflict", "job_id", jobID)
 		return exitError(ExitConflict, err)
 	default:
+		rt.logger.Error("transfer execution failed", "job_id", jobID)
 		return exitError(ExitTransfer, fmt.Errorf("execute job %s: %w", jobID, err))
 	}
 }
@@ -274,6 +304,11 @@ func runResumeOrRetry(
 			record.PID,
 			job.ID,
 		)
+		rt.logger.Info(
+			"background transfer launched",
+			"job_id", job.ID,
+			"pid", record.PID,
+		)
 		return nil
 	}
 	return runScheduled(ctx, stdout, rt, job.ID)
@@ -310,6 +345,7 @@ func runCancelCommand(
 		}
 	}
 	_, _ = fmt.Fprintf(stdout, "cancellation requested for job %s\n", job.ID)
+	rt.logger.Info("transfer cancellation requested", "job_id", job.ID)
 	err = rt.scheduler.Run(ctx, job.ID)
 	switch {
 	case err == nil, errors.Is(err, scheduler.ErrCancelled):

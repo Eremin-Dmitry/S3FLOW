@@ -8,8 +8,8 @@ The current implementation covers the job domain, revisioned job and part
 persistence, durable transfer planning, worker leases, recovery queries, the
 object-store contract, its AWS SDK v2 implementation, reliable upload/download
 engines, a lease-renewing scheduler and an operational CLI with detachable
-worker sessions, a terminal dashboard and adaptive transfer control. Metrics
-remain planned work.
+worker sessions, a terminal dashboard, adaptive transfer control and a local
+metrics endpoint.
 
 ## High-level components
 
@@ -106,6 +106,20 @@ coupling transfer correctness to metrics delivery. Explicit engine concurrency
 in tests or embedded use fixes all three bounds to preserve deterministic
 execution.
 
+## Metrics and observability
+
+`internal/metrics` exposes Prometheus text metrics and a health check through
+`s3flow metrics serve`. Every scrape reads the SQLite repository and session
+registry, so the endpoint has no second source of truth and continues to report
+finished jobs after workers exit. It exports job counts, durable byte and part
+progress, worker-session state and the latest adaptive concurrency, latency and
+throughput snapshots.
+
+The server listens on loopback by default, permits only `GET` and `HEAD`, sets
+no-store and MIME-sniffing protections and does not export local paths, S3
+bucket/key values, failure text or credentials. Structured lifecycle logs use
+random job IDs for correlation and leave transfer locations out of events.
+
 ## Scheduler and recovery
 
 `internal/scheduler` acquires a unique fenced lease before dispatching a persisted plan to its direction-specific engine. A heartbeat extends that lease while a separate poll observes durable pause and cancellation requests. Losing the lease cancels the worker, and every engine mutation still checks the token transactionally.
@@ -130,8 +144,10 @@ state directory. Records are written atomically under a cross-process file lock.
 Live snapshots are broadcast over a mode-`0600` Unix socket whose short,
 profile-specific name is derived with SHA-256. `attach` follows that socket
 without taking job ownership. If a fast job has already exited, it falls back
-to the final durable SQLite snapshot. A stopped record remains available for
-diagnosis and a new session may be created for a valid resume or retry.
+to the final durable SQLite and session snapshots. Adaptive telemetry is
+persisted in the session record and streamed on the same socket. A stopped
+record remains available for diagnosis and a new session may be created for a
+valid resume or retry.
 
 ## Terminal dashboard
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 func TestSessionSocketStreamsLatestSnapshotThroughCompletion(t *testing.T) {
@@ -43,6 +44,20 @@ func TestSessionSocketStreamsLatestSnapshotThroughCompletion(t *testing.T) {
 	first := awaitSnapshot(t, snapshots)
 	if first.Job.Status != jobs.StatusRunning || first.PID != os.Getpid() {
 		t.Fatalf("unexpected initial snapshot: %+v", first)
+	}
+	server.PublishAdaptive(adaptive.Snapshot{
+		TransferID:         string(job.ID),
+		Current:            2,
+		Min:                1,
+		Max:                4,
+		SuccessfulTasks:    1,
+		TransferredBytes:   5,
+		EWMALatency:        time.Second,
+		EWMABytesPerSecond: 5,
+	})
+	adaptiveUpdate := awaitSnapshot(t, snapshots)
+	if adaptiveUpdate.Adaptive == nil || adaptiveUpdate.Adaptive.Current != 2 {
+		t.Fatalf("adaptive telemetry was not streamed: %+v", adaptiveUpdate)
 	}
 
 	job.Progress = jobs.Progress{TotalBytes: 0, TransferredBytes: 0, CompletedParts: 1}

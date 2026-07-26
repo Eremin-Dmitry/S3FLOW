@@ -69,6 +69,36 @@ type Snapshot struct {
 	SuccessesSinceShift int           `json:"successes_since_shift"`
 }
 
+func (snapshot Snapshot) Validate() error {
+	if strings.TrimSpace(snapshot.TransferID) != snapshot.TransferID {
+		return errors.New("adaptive transfer ID cannot contain surrounding whitespace")
+	}
+	if snapshot.Min < 1 || snapshot.Current < snapshot.Min || snapshot.Max < snapshot.Current {
+		return errors.New("adaptive concurrency snapshot is outside its bounds")
+	}
+	if snapshot.SuccessfulTasks < 0 ||
+		snapshot.FailedAttempts < 0 ||
+		snapshot.TransferredBytes < 0 ||
+		snapshot.SuccessesSinceShift < 0 {
+		return errors.New("adaptive counters cannot be negative")
+	}
+	if snapshot.EWMALatency < 0 ||
+		math.IsNaN(snapshot.EWMABytesPerSecond) ||
+		math.IsInf(snapshot.EWMABytesPerSecond, 0) ||
+		snapshot.EWMABytesPerSecond < 0 {
+		return errors.New("adaptive measurements must be finite and non-negative")
+	}
+	switch snapshot.LastAdjustment {
+	case "", "additive_increase", "multiplicative_decrease":
+	default:
+		return fmt.Errorf("unsupported adaptive adjustment %q", snapshot.LastAdjustment)
+	}
+	if snapshot.LastAdjustment == "" && !snapshot.LastAdjustmentAt.IsZero() {
+		return errors.New("adaptive adjustment time requires an adjustment")
+	}
+	return nil
+}
+
 type Controller struct {
 	mu sync.Mutex
 

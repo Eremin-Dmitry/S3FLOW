@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,12 +15,13 @@ import (
 const (
 	AppName = "s3flow"
 
-	envProfile     = "S3FLOW_PROFILE"
-	envStateDir    = "S3FLOW_STATE_DIR"
-	envLogLevel    = "S3FLOW_LOG_LEVEL"
-	envAWSRegion   = "AWS_REGION"
-	envS3Endpoint  = "S3FLOW_S3_ENDPOINT"
-	envS3PathStyle = "S3FLOW_S3_PATH_STYLE"
+	envProfile       = "S3FLOW_PROFILE"
+	envStateDir      = "S3FLOW_STATE_DIR"
+	envLogLevel      = "S3FLOW_LOG_LEVEL"
+	envAWSRegion     = "AWS_REGION"
+	envS3Endpoint    = "S3FLOW_S3_ENDPOINT"
+	envS3PathStyle   = "S3FLOW_S3_PATH_STYLE"
+	envMetricsListen = "S3FLOW_METRICS_LISTEN"
 )
 
 var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -28,23 +30,25 @@ var profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 // It must not contain long-lived secrets. AWS credentials are resolved by
 // the AWS SDK credential chain in later milestones.
 type Config struct {
-	Profile     string
-	StateDir    string
-	LogLevel    string
-	AWSRegion   string
-	S3Endpoint  string
-	S3PathStyle bool
+	Profile       string
+	StateDir      string
+	LogLevel      string
+	AWSRegion     string
+	S3Endpoint    string
+	S3PathStyle   bool
+	MetricsListen string
 }
 
 // LoadFromEnvironment reads config from environment variables and applies safe defaults.
 func LoadFromEnvironment() (Config, error) {
 	return Load(map[string]string{
-		envProfile:     os.Getenv(envProfile),
-		envStateDir:    os.Getenv(envStateDir),
-		envLogLevel:    os.Getenv(envLogLevel),
-		envAWSRegion:   os.Getenv(envAWSRegion),
-		envS3Endpoint:  os.Getenv(envS3Endpoint),
-		envS3PathStyle: os.Getenv(envS3PathStyle),
+		envProfile:       os.Getenv(envProfile),
+		envStateDir:      os.Getenv(envStateDir),
+		envLogLevel:      os.Getenv(envLogLevel),
+		envAWSRegion:     os.Getenv(envAWSRegion),
+		envS3Endpoint:    os.Getenv(envS3Endpoint),
+		envS3PathStyle:   os.Getenv(envS3PathStyle),
+		envMetricsListen: os.Getenv(envMetricsListen),
 	})
 }
 
@@ -61,12 +65,13 @@ func Load(values map[string]string) (Config, error) {
 	}
 
 	cfg := Config{
-		Profile:     withDefault(values[envProfile], "default"),
-		StateDir:    stateDir,
-		LogLevel:    normalizeLogLevel(withDefault(values[envLogLevel], "info")),
-		AWSRegion:   strings.TrimSpace(values[envAWSRegion]),
-		S3Endpoint:  strings.TrimSpace(values[envS3Endpoint]),
-		S3PathStyle: s3PathStyle,
+		Profile:       withDefault(values[envProfile], "default"),
+		StateDir:      stateDir,
+		LogLevel:      normalizeLogLevel(withDefault(values[envLogLevel], "info")),
+		AWSRegion:     strings.TrimSpace(values[envAWSRegion]),
+		S3Endpoint:    strings.TrimSpace(values[envS3Endpoint]),
+		S3PathStyle:   s3PathStyle,
+		MetricsListen: withDefault(values[envMetricsListen], "127.0.0.1:9090"),
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -91,6 +96,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("unsupported log level %q", c.LogLevel)
 	}
 	if err := validateS3Endpoint(c.S3Endpoint); err != nil {
+		return err
+	}
+	if err := validateListenAddress(c.MetricsListen); err != nil {
 		return err
 	}
 	return nil
@@ -174,6 +182,21 @@ func validateS3Endpoint(endpoint string) error {
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
 		return errors.New("S3 endpoint must not include a query or fragment")
+	}
+	return nil
+}
+
+func validateListenAddress(address string) error {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil {
+		return fmt.Errorf("parse metrics listen address: %w", err)
+	}
+	if strings.ContainsAny(host, "/?#") {
+		return errors.New("metrics listen address contains unsupported characters")
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil || number < 0 || number > 65535 {
+		return errors.New("metrics listen port must be between 0 and 65535")
 	}
 	return nil
 }

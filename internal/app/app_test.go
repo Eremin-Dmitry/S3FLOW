@@ -18,7 +18,9 @@ import (
 	"github.com/Eremin-Dmitry/s3flow/internal/config"
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
 	"github.com/Eremin-Dmitry/s3flow/internal/objectstore"
+	"github.com/Eremin-Dmitry/s3flow/internal/session"
 	"github.com/Eremin-Dmitry/s3flow/internal/storage/sqlite"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 	"github.com/Eremin-Dmitry/s3flow/internal/transfer/planner"
 )
 
@@ -181,6 +183,66 @@ func TestTUIOnceRendersPersistedJobsWithoutLoadingBackend(t *testing.T) {
 		!strings.Contains(stdout.String(), string(job.ID)[:8]) ||
 		!strings.Contains(stdout.String(), "pending") {
 		t.Fatalf("unexpected TUI output:\n%s", stdout.String())
+	}
+}
+
+func TestAttachStoppedSessionIncludesAdaptiveTelemetry(t *testing.T) {
+	stateDir := t.TempDir()
+	cfg, err := config.Load(map[string]string{"S3FLOW_STATE_DIR": stateDir})
+	if err != nil {
+		t.Fatalf("config.Load returned error: %v", err)
+	}
+	backend := newAppBackend()
+	job := createPlannedAppUpload(t, stateDir, backend)
+	store, err := sqlite.Open(cfg.StateDBPath())
+	if err != nil {
+		t.Fatalf("sqlite.Open returned error: %v", err)
+	}
+	defer store.Close()
+	if err := store.Init(context.Background()); err != nil {
+		t.Fatalf("store.Init returned error: %v", err)
+	}
+	registry, err := session.NewRegistry(stateDir)
+	if err != nil {
+		t.Fatalf("session.NewRegistry returned error: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := registry.Prepare(context.Background(), job.ID, now); err != nil {
+		t.Fatalf("Prepare returned error: %v", err)
+	}
+	if _, err := registry.MarkRunning(context.Background(), job, 42, now); err != nil {
+		t.Fatalf("MarkRunning returned error: %v", err)
+	}
+	telemetry := adaptive.Snapshot{
+		TransferID:         string(job.ID),
+		Current:            3,
+		Min:                1,
+		Max:                8,
+		SuccessfulTasks:    2,
+		TransferredBytes:   7,
+		EWMALatency:        time.Second,
+		EWMABytesPerSecond: 7,
+	}
+	if _, err := registry.UpdateAdaptive(context.Background(), job.ID, telemetry, now); err != nil {
+		t.Fatalf("UpdateAdaptive returned error: %v", err)
+	}
+	if _, err := registry.Finish(context.Background(), job, nil, now); err != nil {
+		t.Fatalf("Finish returned error: %v", err)
+	}
+
+	var output bytes.Buffer
+	if err := runAttachCommand(
+		context.Background(),
+		[]string{"--json", string(job.ID)},
+		&output,
+		cfg,
+		store,
+	); err != nil {
+		t.Fatalf("runAttachCommand returned error: %v", err)
+	}
+	if !strings.Contains(output.String(), `"adaptive"`) ||
+		!strings.Contains(output.String(), `"current": 3`) {
+		t.Fatalf("attach fallback omitted adaptive telemetry:\n%s", output.String())
 	}
 }
 

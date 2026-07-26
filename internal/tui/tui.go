@@ -27,6 +27,7 @@ type Entry struct {
 	Job          jobs.Job
 	SessionState string
 	SessionPID   int
+	Concurrency  int
 	Source       string
 	Destination  string
 }
@@ -256,7 +257,7 @@ func Render(model Model) string {
 	result.WriteByte('\n')
 	result.WriteString("  ID                 DIR       STATUS       PROGRESS                  SESSION\n")
 
-	maxRows := height - 9
+	maxRows := height - 10
 	if maxRows < 1 {
 		maxRows = 1
 	}
@@ -278,6 +279,9 @@ func Render(model Model) string {
 			sessionState = "foreground"
 		} else if entry.SessionPID > 0 {
 			sessionState += ":" + fmt.Sprintf("%d", entry.SessionPID)
+		}
+		if entry.Concurrency > 0 {
+			sessionState += fmt.Sprintf(" c=%d", entry.Concurrency)
 		}
 		status := fmt.Sprintf("%-12s", entry.Job.Status)
 		status = styleStatus(status, entry.Job.Status, model.Color)
@@ -305,8 +309,18 @@ func Render(model Model) string {
 		result.WriteByte('\n')
 		result.WriteString(truncateRight("target: "+entry.Destination, width))
 		result.WriteByte('\n')
+		if entry.Concurrency > 0 {
+			result.WriteString(fmt.Sprintf(
+				"adaptive concurrency: %d (durable bounds %d..%d)\n",
+				entry.Concurrency,
+				entry.Job.Policy.MinConcurrency,
+				entry.Job.Policy.MaxConcurrency,
+			))
+		} else {
+			result.WriteString("adaptive concurrency: n/a\n")
+		}
 	} else {
-		result.WriteString("No persisted jobs. Start an upload or download.\n\n")
+		result.WriteString("No persisted jobs. Start an upload or download.\n\n\n")
 	}
 	result.WriteString("↑/k ↓/j select   p pause   r resume/retry   c cancel   q detach\n")
 	if model.Message != "" {

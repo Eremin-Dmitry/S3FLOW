@@ -158,8 +158,8 @@ func (p Progress) Validate() error {
 	return nil
 }
 
-// TransferPolicy contains safety limits for a job. The adaptive controller will
-// adjust current concurrency inside these bounds in later milestones.
+// TransferPolicy contains safety limits for a job. The adaptive controller
+// adjusts current concurrency inside these durable bounds.
 type TransferPolicy struct {
 	PartSizeBytes      int64
 	MinConcurrency     int

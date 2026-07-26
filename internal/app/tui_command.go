@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -19,6 +20,7 @@ func runTUICommand(
 	ctx context.Context,
 	args []string,
 	stdout io.Writer,
+	logger *slog.Logger,
 	cfg config.Config,
 	store *sqlite.Store,
 	loadBackend backendLoader,
@@ -40,6 +42,7 @@ func runTUICommand(
 		store:       store,
 		registry:    registry,
 		loadBackend: loadBackend,
+		logger:      logger,
 	}
 	options := tui.DefaultOptions()
 	options.Interval = *interval
@@ -53,6 +56,7 @@ type appTUIBackend struct {
 	store       *sqlite.Store
 	registry    *session.Registry
 	loadBackend func(context.Context, config.Config) (objectstore.Backend, error)
+	logger      *slog.Logger
 }
 
 func (b *appTUIBackend) Snapshot(ctx context.Context) ([]tui.Entry, error) {
@@ -71,10 +75,15 @@ func (b *appTUIBackend) Snapshot(ctx context.Context) ([]tui.Entry, error) {
 	entries := make([]tui.Entry, 0, len(listed))
 	for _, job := range listed {
 		record := byJobID[job.ID]
+		concurrency := 0
+		if record.Adaptive != nil {
+			concurrency = record.Adaptive.Current
+		}
 		entries = append(entries, tui.Entry{
 			Job:          job,
 			SessionState: string(record.State),
 			SessionPID:   record.PID,
+			Concurrency:  concurrency,
 			Source:       formatLocation(job.Source),
 			Destination:  formatLocation(job.Destination),
 		})
@@ -100,6 +109,8 @@ func (b *appTUIBackend) Apply(
 		b.cfg,
 		b.store,
 		b.loadBackend,
+		b.logger,
+		nil,
 		nil,
 	)
 	if err != nil {

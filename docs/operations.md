@@ -135,6 +135,27 @@ be merged.
 Use `S3FLOW_LOG_LEVEL=debug` for diagnosis. Logs redact attributes whose names
 look secret, but they should still be handled as operationally sensitive data.
 
+## Metrics and health
+
+Start the Prometheus-compatible endpoint in a separate process:
+
+```bash
+s3flow metrics serve
+curl --fail http://127.0.0.1:9090/healthz
+curl --fail http://127.0.0.1:9090/metrics
+```
+
+The default address is `127.0.0.1:9090`. Change it with
+`S3FLOW_METRICS_LISTEN` or `--listen`; binding to a non-loopback address should
+only be done behind host-level access controls. The endpoint has no built-in
+authentication or TLS.
+
+Metrics include durable job state and progress, session counts and the latest
+adaptive concurrency, EWMA throughput and latency written by background
+workers. Transfer paths, S3 bucket/key values, failure messages and credentials
+are intentionally excluded. Prometheus should scrape `/metrics`; process
+health checks should use `/healthz`.
+
 ## Release and service verification
 
 Pull requests and pushes run the regular test suite, a multipart round trip

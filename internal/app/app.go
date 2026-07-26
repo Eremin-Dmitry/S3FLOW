@@ -25,6 +25,7 @@ Usage:
   s3flow sessions [--json]
   s3flow attach <job-id> [--json]
   s3flow tui [--interval DURATION] [--no-color] [--once]
+  s3flow metrics serve [--listen ADDRESS]
   s3flow pause <job-id>
   s3flow resume [--background] <job-id>
   s3flow cancel <job-id>
@@ -41,6 +42,7 @@ Environment:
   AWS_REGION            AWS region
   S3FLOW_S3_ENDPOINT    custom S3-compatible base endpoint
   S3FLOW_S3_PATH_STYLE  use path-style S3 addressing; default: false
+  S3FLOW_METRICS_LISTEN metrics server address; default: 127.0.0.1:9090
 `
 
 // Run executes the command-line application without signal cancellation.
@@ -126,7 +128,7 @@ func runContext(
 		return nil
 	case "config":
 		return runConfigCommand(args[1:], stdout, cfg)
-	case "upload", "download", "jobs", "sessions", "attach", "tui",
+	case "upload", "download", "jobs", "sessions", "attach", "tui", "metrics",
 		"pause", "resume", "cancel", "retry", "__worker":
 		store, err := openStore(ctx, cfg)
 		if err != nil {
@@ -145,6 +147,7 @@ func runContext(
 			cfg,
 			store,
 			loadBackend,
+			info,
 		)
 	default:
 		return usageError(
@@ -161,13 +164,14 @@ func runConfigCommand(args []string, stdout io.Writer, cfg config.Config) error 
 	}
 
 	view := map[string]string{
-		"profile":       cfg.Profile,
-		"state_dir":     cfg.StateDir,
-		"state_db":      cfg.StateDBPath(),
-		"log_level":     cfg.LogLevel,
-		"aws_region":    cfg.AWSRegion,
-		"s3_endpoint":   cfg.S3Endpoint,
-		"s3_path_style": fmt.Sprintf("%t", cfg.S3PathStyle),
+		"profile":        cfg.Profile,
+		"state_dir":      cfg.StateDir,
+		"state_db":       cfg.StateDBPath(),
+		"log_level":      cfg.LogLevel,
+		"aws_region":     cfg.AWSRegion,
+		"s3_endpoint":    cfg.S3Endpoint,
+		"s3_path_style":  fmt.Sprintf("%t", cfg.S3PathStyle),
+		"metrics_listen": cfg.MetricsListen,
 	}
 	encoded, err := json.MarshalIndent(view, "", "  ")
 	if err != nil {

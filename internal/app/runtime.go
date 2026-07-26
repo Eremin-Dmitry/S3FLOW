@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/config"
@@ -15,6 +16,7 @@ import (
 	"github.com/Eremin-Dmitry/s3flow/internal/scheduler"
 	"github.com/Eremin-Dmitry/s3flow/internal/session"
 	"github.com/Eremin-Dmitry/s3flow/internal/storage/sqlite"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 	"github.com/Eremin-Dmitry/s3flow/internal/transfer/download"
 	"github.com/Eremin-Dmitry/s3flow/internal/transfer/planner"
 	"github.com/Eremin-Dmitry/s3flow/internal/transfer/upload"
@@ -26,6 +28,7 @@ type runtime struct {
 	store            *sqlite.Store
 	planner          *planner.Planner
 	scheduler        *scheduler.Scheduler
+	logger           *slog.Logger
 	launchBackground func(context.Context, jobs.ID) (session.Record, error)
 }
 
@@ -49,8 +52,13 @@ func newRuntime(
 	cfg config.Config,
 	store *sqlite.Store,
 	load backendLoader,
+	logger *slog.Logger,
 	onProgress func(jobs.Job),
+	onAdaptive func(adaptive.Snapshot),
 ) (*runtime, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	backend, err := load(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("initialize S3 backend: %w", err)
@@ -59,16 +67,34 @@ func newRuntime(
 	if err != nil {
 		return nil, err
 	}
-	uploadEngine, err := upload.New(store, backend, upload.DefaultOptions())
+	uploadOptions := upload.DefaultOptions()
+	uploadOptions.OnConcurrencyChange = onAdaptive
+	uploadEngine, err := upload.New(store, backend, uploadOptions)
 	if err != nil {
 		return nil, err
 	}
-	downloadEngine, err := download.New(store, backend, download.DefaultOptions())
+	downloadOptions := download.DefaultOptions()
+	downloadOptions.OnConcurrencyChange = onAdaptive
+	downloadEngine, err := download.New(store, backend, downloadOptions)
 	if err != nil {
 		return nil, err
 	}
 	schedulerOptions := scheduler.DefaultOptions()
-	schedulerOptions.OnProgress = onProgress
+	schedulerOptions.OnProgress = func(job jobs.Job) {
+		logger.Debug(
+			"durable transfer progress",
+			"job_id", job.ID,
+			"direction", job.Direction,
+			"status", job.Status,
+			"transferred_bytes", job.Progress.TransferredBytes,
+			"total_bytes", job.Progress.TotalBytes,
+			"completed_parts", job.Progress.CompletedParts,
+			"failed_parts", job.Progress.FailedParts,
+		)
+		if onProgress != nil {
+			onProgress(job)
+		}
+	}
 	jobScheduler, err := scheduler.New(
 		store,
 		map[jobs.Direction]scheduler.Executor{
@@ -84,6 +110,7 @@ func newRuntime(
 		store:     store,
 		planner:   transferPlanner,
 		scheduler: jobScheduler,
+		logger:    logger,
 		launchBackground: func(launchCtx context.Context, jobID jobs.ID) (session.Record, error) {
 			registry, err := session.NewRegistry(cfg.StateDir)
 			if err != nil {
@@ -103,6 +130,46 @@ func newRuntime(
 			)
 		},
 	}, nil
+}
+
+func adaptiveLogObserver(
+	logger *slog.Logger,
+	next func(adaptive.Snapshot),
+) func(adaptive.Snapshot) {
+	var mu sync.Mutex
+	lastAdjustment := make(map[string]time.Time)
+	return func(snapshot adaptive.Snapshot) {
+		if next != nil {
+			next(snapshot)
+		}
+		if logger == nil {
+			return
+		}
+		logger.Debug(
+			"adaptive transfer telemetry",
+			"job_id", snapshot.TransferID,
+			"concurrency", snapshot.Current,
+			"ewma_bytes_per_second", snapshot.EWMABytesPerSecond,
+			"ewma_latency", snapshot.EWMALatency,
+		)
+		if snapshot.LastAdjustment == "" || snapshot.LastAdjustmentAt.IsZero() {
+			return
+		}
+		mu.Lock()
+		previous := lastAdjustment[snapshot.TransferID]
+		if !snapshot.LastAdjustmentAt.After(previous) {
+			mu.Unlock()
+			return
+		}
+		lastAdjustment[snapshot.TransferID] = snapshot.LastAdjustmentAt
+		mu.Unlock()
+		logger.Info(
+			"transfer concurrency adjusted",
+			"job_id", snapshot.TransferID,
+			"concurrency", snapshot.Current,
+			"reason", snapshot.LastAdjustment,
+		)
+	}
 }
 
 func loadAWSBackend(ctx context.Context, cfg config.Config) (objectstore.Backend, error) {

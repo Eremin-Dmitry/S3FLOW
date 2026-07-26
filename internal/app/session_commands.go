@@ -18,6 +18,7 @@ import (
 	"github.com/Eremin-Dmitry/s3flow/internal/scheduler"
 	"github.com/Eremin-Dmitry/s3flow/internal/session"
 	"github.com/Eremin-Dmitry/s3flow/internal/storage/sqlite"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 func runSessionsCommand(
@@ -97,10 +98,11 @@ func runAttachCommand(
 				}
 				_, writeErr := fmt.Fprintf(
 					stdout,
-					"job %s %s %s\n",
+					"job %s %s %s%s\n",
 					snapshot.Job.ID,
 					snapshot.Job.Status,
 					formatProgress(snapshot.Job),
+					formatAdaptive(snapshot.Adaptive),
 				)
 				return writeErr
 			},
@@ -117,16 +119,33 @@ func runAttachCommand(
 	}
 	if *jsonOutput {
 		return writeJSON(stdout, session.Snapshot{
-			Job:    job,
-			PID:    record.PID,
-			SentAt: record.UpdatedAt,
+			Job:      job,
+			PID:      record.PID,
+			SentAt:   record.UpdatedAt,
+			Adaptive: record.Adaptive,
 		})
 	}
-	_, _ = fmt.Fprintf(stdout, "job %s %s %s\n", job.ID, job.Status, formatProgress(job))
+	_, _ = fmt.Fprintf(
+		stdout,
+		"job %s %s %s%s\n",
+		job.ID,
+		job.Status,
+		formatProgress(job),
+		formatAdaptive(record.Adaptive),
+	)
 	if record.Error != "" {
 		_, _ = fmt.Fprintf(stdout, "session error: %s\n", record.Error)
 	}
 	return nil
+}
+
+func formatAdaptive(snapshot *adaptive.Snapshot) string {
+	if snapshot == nil {
+		return ""
+	}
+	return " concurrency=" + strconv.Itoa(snapshot.Current) +
+		" throughput=" + strconv.FormatFloat(snapshot.EWMABytesPerSecond, 'f', 0, 64) +
+		"B/s"
 }
 
 func watchSessionWithStartupRetry(
@@ -217,12 +236,29 @@ func runWorkerCommand(
 			server.Publish(updated)
 		}
 	}
+	adaptiveReport := adaptiveLogObserver(logger, func(snapshot adaptive.Snapshot) {
+		if _, updateErr := registry.UpdateAdaptive(
+			context.WithoutCancel(ctx),
+			jobID,
+			snapshot,
+			time.Now().UTC(),
+		); updateErr != nil {
+			logger.Warn(
+				"failed to update adaptive session telemetry",
+				"job_id", jobID,
+				"error", updateErr,
+			)
+		}
+		server.PublishAdaptive(snapshot)
+	})
 	transferRuntime, err := newRuntime(
 		ctx,
 		cfg,
 		store,
 		loadBackend,
+		logger,
 		report,
+		adaptiveReport,
 	)
 	if err != nil {
 		_, _ = registry.Finish(

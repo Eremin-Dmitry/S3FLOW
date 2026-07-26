@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 type Snapshot struct {
-	Job    jobs.Job  `json:"job"`
-	PID    int       `json:"pid"`
-	SentAt time.Time `json:"sent_at"`
+	Job      jobs.Job           `json:"job"`
+	PID      int                `json:"pid"`
+	SentAt   time.Time          `json:"sent_at"`
+	Adaptive *adaptive.Snapshot `json:"adaptive,omitempty"`
 }
 
 type Server struct {
@@ -94,7 +96,34 @@ func (s *Server) Publish(job jobs.Job) {
 		SentAt: time.Now().UTC(),
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.last.Adaptive != nil {
+		copy := *s.last.Adaptive
+		snapshot.Adaptive = &copy
+	}
+	s.publishLocked(snapshot)
+	s.mu.Unlock()
+}
+
+func (s *Server) PublishAdaptive(snapshot adaptive.Snapshot) {
+	copy := snapshot
+	s.mu.Lock()
+	if !s.hasLast || string(s.last.Job.ID) != snapshot.TransferID {
+		s.mu.Unlock()
+		return
+	}
+	if s.last.Adaptive != nil &&
+		observationCount(*s.last.Adaptive) > observationCount(snapshot) {
+		s.mu.Unlock()
+		return
+	}
+	updated := s.last
+	updated.Adaptive = &copy
+	updated.SentAt = time.Now().UTC()
+	s.publishLocked(updated)
+	s.mu.Unlock()
+}
+
+func (s *Server) publishLocked(snapshot Snapshot) {
 	s.last = snapshot
 	s.hasLast = true
 	for subscriber := range s.subscribers {

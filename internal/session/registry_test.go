@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 func TestRegistryPersistsSessionLifecycle(t *testing.T) {
@@ -59,12 +61,29 @@ func TestRegistryPersistsSessionLifecycle(t *testing.T) {
 	if record.Progress.TransferredBytes != 5 || record.JobStatus != jobs.StatusRunning {
 		t.Fatalf("job snapshot was not persisted: %+v", record)
 	}
+	telemetry := adaptive.Snapshot{
+		TransferID:         string(job.ID),
+		Current:            3,
+		Min:                1,
+		Max:                8,
+		SuccessfulTasks:    2,
+		TransferredBytes:   5,
+		EWMALatency:        time.Second,
+		EWMABytesPerSecond: 5,
+	}
+	record, err = registry.UpdateAdaptive(ctx, job.ID, telemetry, startedAt.Add(5*time.Second))
+	if err != nil {
+		t.Fatalf("UpdateAdaptive returned error: %v", err)
+	}
+	if record.Adaptive == nil || *record.Adaptive != telemetry {
+		t.Fatalf("adaptive telemetry was not persisted: %+v", record)
+	}
 
 	job.Progress = jobs.Progress{TotalBytes: 10, TransferredBytes: 10, CompletedParts: 1}
-	if err := job.Complete(startedAt.Add(5 * time.Second)); err != nil {
+	if err := job.Complete(startedAt.Add(6 * time.Second)); err != nil {
 		t.Fatalf("Complete returned error: %v", err)
 	}
-	record, err = registry.Finish(ctx, job, nil, startedAt.Add(6*time.Second))
+	record, err = registry.Finish(ctx, job, nil, startedAt.Add(7*time.Second))
 	if err != nil {
 		t.Fatalf("Finish returned error: %v", err)
 	}
@@ -78,14 +97,14 @@ func TestRegistryPersistsSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read returned error: %v", err)
 	}
-	if loaded != record {
+	if !reflect.DeepEqual(loaded, record) {
 		t.Fatalf("loaded record differs:\ngot  %+v\nwant %+v", loaded, record)
 	}
 	listed, err := registry.List(ctx)
 	if err != nil {
 		t.Fatalf("List returned error: %v", err)
 	}
-	if len(listed) != 1 || listed[0] != record {
+	if len(listed) != 1 || !reflect.DeepEqual(listed[0], record) {
 		t.Fatalf("unexpected sessions: %+v", listed)
 	}
 }

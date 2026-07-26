@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 const recordVersion = 1
@@ -28,18 +29,19 @@ const (
 )
 
 type Record struct {
-	Version    int           `json:"version"`
-	JobID      jobs.ID       `json:"job_id"`
-	PID        int           `json:"pid"`
-	State      State         `json:"state"`
-	SocketPath string        `json:"socket_path"`
-	LogPath    string        `json:"log_path"`
-	JobStatus  jobs.Status   `json:"job_status,omitempty"`
-	Progress   jobs.Progress `json:"progress"`
-	StartedAt  time.Time     `json:"started_at"`
-	UpdatedAt  time.Time     `json:"updated_at"`
-	FinishedAt time.Time     `json:"finished_at,omitempty"`
-	Error      string        `json:"error,omitempty"`
+	Version    int                `json:"version"`
+	JobID      jobs.ID            `json:"job_id"`
+	PID        int                `json:"pid"`
+	State      State              `json:"state"`
+	SocketPath string             `json:"socket_path"`
+	LogPath    string             `json:"log_path"`
+	JobStatus  jobs.Status        `json:"job_status,omitempty"`
+	Progress   jobs.Progress      `json:"progress"`
+	StartedAt  time.Time          `json:"started_at"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+	FinishedAt time.Time          `json:"finished_at,omitempty"`
+	Error      string             `json:"error,omitempty"`
+	Adaptive   *adaptive.Snapshot `json:"adaptive,omitempty"`
 }
 
 func (r Record) Validate() error {
@@ -76,6 +78,14 @@ func (r Record) Validate() error {
 	if r.JobStatus != "" {
 		if err := r.JobStatus.Validate(); err != nil {
 			return err
+		}
+	}
+	if r.Adaptive != nil {
+		if err := r.Adaptive.Validate(); err != nil {
+			return fmt.Errorf("adaptive telemetry: %w", err)
+		}
+		if r.Adaptive.TransferID != string(r.JobID) {
+			return errors.New("adaptive telemetry belongs to a different job")
 		}
 	}
 	return r.Progress.Validate()
@@ -184,6 +194,34 @@ func (r *Registry) UpdateJob(
 		record.UpdatedAt = monotonicTime(now, record.UpdatedAt)
 		return nil
 	})
+}
+
+func (r *Registry) UpdateAdaptive(
+	ctx context.Context,
+	jobID jobs.ID,
+	snapshot adaptive.Snapshot,
+	now time.Time,
+) (Record, error) {
+	if err := snapshot.Validate(); err != nil {
+		return Record{}, err
+	}
+	if snapshot.TransferID != string(jobID) {
+		return Record{}, errors.New("adaptive telemetry belongs to a different job")
+	}
+	return r.mutate(ctx, jobID, func(record *Record) error {
+		if record.Adaptive != nil &&
+			observationCount(*record.Adaptive) > observationCount(snapshot) {
+			return nil
+		}
+		copy := snapshot
+		record.Adaptive = &copy
+		record.UpdatedAt = monotonicTime(now, record.UpdatedAt)
+		return nil
+	})
+}
+
+func observationCount(snapshot adaptive.Snapshot) int64 {
+	return snapshot.SuccessfulTasks + snapshot.FailedAttempts
 }
 
 func (r *Registry) Finish(

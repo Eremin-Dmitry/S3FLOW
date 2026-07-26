@@ -207,6 +207,10 @@ Scope:
 
 ## PR 15: Metrics and observability
 
+Status: complete.
+
 Scope:
 
-- metrics and expanded observability.
+- loopback-by-default Prometheus metrics and health endpoints;
+- durable job, session and adaptive-controller telemetry;
+- structured, secret-safe lifecycle and adjustment logging.

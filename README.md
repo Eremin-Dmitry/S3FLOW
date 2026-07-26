@@ -3,9 +3,9 @@
 `s3flow` is a production-oriented S3 transfer CLI focused on reliable
 large-object uploads and downloads. Foreground and background transfers,
 attach/detach, the terminal dashboard and adaptive concurrency are implemented;
-metrics remain the final planned milestone.
+the local Prometheus endpoint completes the planned operational surface.
 
-The project is intentionally built around transfer jobs rather than one-off CRUD commands. The target feature set includes:
+The project is intentionally built around transfer jobs rather than one-off CRUD commands. Its feature set includes:
 
 - adaptive upload/download concurrency;
 - retry with exponential backoff and jitter;
@@ -20,7 +20,7 @@ The project is intentionally built around transfer jobs rather than one-off CRUD
 The repository contains the durable transfer foundation, AWS SDK v2 backend,
 reliable upload/download engines, a lease-renewing scheduler, an operational
 CLI with detachable worker sessions, a terminal dashboard and its
-production-verification and release automation.
+production-verification, metrics and release automation.
 
 Implemented now:
 
@@ -66,11 +66,11 @@ Implemented now:
 - full-screen terminal dashboard with live jobs, session state and lifecycle
   controls;
 - additive-increase/multiplicative-decrease concurrency control for multipart
-  uploads and ranged downloads, bounded by each job's durable transfer policy.
-
-Not implemented yet:
-
-- metrics and expanded operational diagnostics.
+  uploads and ranged downloads, bounded by each job's durable transfer policy;
+- a loopback-by-default Prometheus endpoint with health checks, durable
+  per-job progress, session state and adaptive transfer telemetry;
+- structured lifecycle, durable-progress and concurrency-adjustment logs that
+  omit transfer locations and credentials.
 
 See the [installation guide](docs/installation.md), [operations
 guide](docs/operations.md), [roadmap](docs/roadmap.md) and
@@ -118,6 +118,7 @@ s3flow download s3://my-bucket/backups/archive.tar ./archive.tar
 s3flow sessions
 s3flow attach <job-id>
 s3flow tui
+s3flow metrics serve
 s3flow jobs list
 s3flow jobs show <job-id>
 s3flow pause <job-id>

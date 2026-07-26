@@ -21,6 +21,9 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.S3PathStyle {
 		t.Fatal("expected path-style addressing to default to false")
 	}
+	if cfg.MetricsListen != "127.0.0.1:9090" {
+		t.Fatalf("unexpected default metrics address %q", cfg.MetricsListen)
+	}
 }
 
 func TestLoadRejectsUnsafeProfileName(t *testing.T) {
@@ -99,5 +102,28 @@ func TestLoadRejectsUnsafeS3Endpoint(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected endpoint credentials and query to be rejected")
+	}
+}
+
+func TestLoadParsesMetricsListenAddress(t *testing.T) {
+	cfg, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR":      t.TempDir(),
+		"S3FLOW_METRICS_LISTEN": "[::1]:9191",
+	})
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.MetricsListen != "[::1]:9191" {
+		t.Fatalf("metrics listen address = %q, want [::1]:9191", cfg.MetricsListen)
+	}
+}
+
+func TestLoadRejectsInvalidMetricsListenAddress(t *testing.T) {
+	_, err := Load(map[string]string{
+		"S3FLOW_STATE_DIR":      t.TempDir(),
+		"S3FLOW_METRICS_LISTEN": "http://127.0.0.1:9090",
+	})
+	if err == nil {
+		t.Fatal("expected URL-shaped metrics address to be rejected")
 	}
 }
