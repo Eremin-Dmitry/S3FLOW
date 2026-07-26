@@ -8,8 +8,8 @@ The current implementation covers the job domain, revisioned job and part
 persistence, durable transfer planning, worker leases, recovery queries, the
 object-store contract, its AWS SDK v2 implementation, reliable upload/download
 engines, a lease-renewing scheduler and an operational CLI with detachable
-worker sessions and a terminal dashboard. Adaptive control and metrics remain
-planned work.
+worker sessions, a terminal dashboard and adaptive transfer control. Metrics
+remain planned work.
 
 ## High-level components
 
@@ -54,7 +54,7 @@ The domain model deliberately does not import AWS SDK types. A transfer job owns
 - source and destination locations;
 - lifecycle status;
 - durable aggregate progress derived from part records;
-- transfer policy bounds for future adaptive concurrency.
+- transfer policy bounds for adaptive concurrency.
 
 Valid upload jobs use a local source and an S3 destination. Valid download jobs use an S3 source and a local destination. This keeps invalid transfer plans out of the scheduler and transfer engine.
 
@@ -90,6 +90,21 @@ Lease acquisition and renewal are owned by the scheduler. The engine validates t
 A part becomes durable only after its exact byte count and checksum have been written. Resume verifies every completed range in the temporary file, reuses matching data and repairs a corrupted or missing range from the immutable remote identity. Short reads, retryable provider failures and interrupted `running` parts are handled without publishing partial data. A provider full-object checksum, when available, is verified before promotion.
 
 The engine fsyncs the temporary file, rechecks the source, destination and worker lease, and atomically renames the file over the destination. It also recognizes a fully verified destination after a crash between rename and the final job-state transaction. Context cancellation preserves resumable data; explicit job cancellation removes only a verified regular temporary path. Lease acquisition and renewal are scheduler responsibilities.
+
+## Adaptive transfer control
+
+`internal/transfer/adaptive` dispatches multipart upload parts and ranged
+download parts against the concurrency bounds persisted in each job. Successful
+parts use additive increase; retryable provider failures use multiplicative
+decrease. Non-retryable errors stop the transfer without being mistaken for
+capacity signals.
+
+The controller records completed tasks, failed attempts, transferred bytes and
+exponentially weighted latency and throughput. Engines expose every snapshot
+through an observer hook so operational surfaces can consume telemetry without
+coupling transfer correctness to metrics delivery. Explicit engine concurrency
+in tests or embedded use fixes all three bounds to preserve deterministic
+execution.
 
 ## Scheduler and recovery
 

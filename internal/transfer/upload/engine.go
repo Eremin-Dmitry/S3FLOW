@@ -14,6 +14,7 @@ import (
 
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
 	"github.com/Eremin-Dmitry/s3flow/internal/objectstore"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 const (
@@ -26,15 +27,17 @@ const (
 var errAlreadyCompleted = errors.New("upload job is already completed")
 
 type Options struct {
-	Concurrency        int
-	ChecksumAlgorithm  objectstore.ChecksumAlgorithm
-	Retry              RetryPolicy
-	Encryption         objectstore.Encryption
-	Metadata           map[string]string
-	ContentType        string
-	ContentDisposition string
-	Now                func() time.Time
-	CleanupTimeout     time.Duration
+	Concurrency         int
+	ChecksumAlgorithm   objectstore.ChecksumAlgorithm
+	Retry               RetryPolicy
+	Encryption          objectstore.Encryption
+	Metadata            map[string]string
+	ContentType         string
+	ContentDisposition  string
+	Now                 func() time.Time
+	CleanupTimeout      time.Duration
+	Adaptive            adaptive.Tuning
+	OnConcurrencyChange func(adaptive.Snapshot)
 }
 
 func DefaultOptions() Options {
@@ -43,6 +46,7 @@ func DefaultOptions() Options {
 		Retry:             DefaultRetryPolicy(),
 		Now:               time.Now,
 		CleanupTimeout:    defaultCleanupTimeout,
+		Adaptive:          adaptive.DefaultTuning(),
 	}
 }
 
@@ -74,6 +78,11 @@ func (o Options) normalized() (Options, error) {
 	if o.CleanupTimeout < 0 {
 		return Options{}, errors.New("upload cleanup timeout cannot be negative")
 	}
+	normalizedAdaptive, err := adaptive.NormalizeTuning(o.Adaptive)
+	if err != nil {
+		return Options{}, err
+	}
+	o.Adaptive = normalizedAdaptive
 	for key := range o.Metadata {
 		normalizedKey := strings.ToLower(strings.TrimSpace(key))
 		if normalizedKey == MetadataJobID || normalizedKey == MetadataSourceSHA256 {
@@ -217,6 +226,7 @@ type execution struct {
 	digests     sourceDigests
 	metadata    map[string]string
 	coordinator *stateCoordinator
+	controller  *adaptive.Controller
 }
 
 func (e *Engine) loadExecution(ctx context.Context, lease jobs.JobLease) (*execution, error) {
@@ -585,46 +595,32 @@ func (x *execution) uploadParts(ctx context.Context, partNumbers []int) error {
 	if len(partNumbers) == 0 {
 		return nil
 	}
-	concurrency := x.engine.effectiveConcurrency(x.coordinator.jobSnapshot())
-	workCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	work := make(chan int)
-	errCh := make(chan error, 1)
-	var once sync.Once
-	var workers sync.WaitGroup
-	workers.Add(concurrency)
-	for worker := 0; worker < concurrency; worker++ {
-		go func() {
-			defer workers.Done()
-			for number := range work {
-				if err := x.uploadPart(workCtx, number); err != nil {
-					once.Do(func() {
-						errCh <- err
-						cancel()
-					})
-					return
-				}
-			}
-		}()
-	}
-
-sendLoop:
-	for _, number := range partNumbers {
-		select {
-		case <-workCtx.Done():
-			break sendLoop
-		case work <- number:
-		}
-	}
-	close(work)
-	workers.Wait()
-	select {
-	case err := <-errCh:
+	job := x.coordinator.jobSnapshot()
+	controller, err := x.engine.newConcurrencyController(job)
+	if err != nil {
 		return err
-	default:
-		return ctx.Err()
 	}
+	x.controller = controller
+	parts := x.coordinator.partsSnapshot()
+	sizeByNumber := make(map[int]int64, len(parts))
+	for _, part := range parts {
+		sizeByNumber[part.Number] = part.SizeBytes
+	}
+	tasks := make([]adaptive.Task, 0, len(partNumbers))
+	for _, number := range partNumbers {
+		tasks = append(tasks, adaptive.Task{
+			ID:        number,
+			SizeBytes: sizeByNumber[number],
+		})
+	}
+	return adaptive.Run(
+		ctx,
+		tasks,
+		controller,
+		func(taskCtx context.Context, task adaptive.Task) error {
+			return x.uploadPart(taskCtx, task.ID)
+		},
+	)
 }
 
 func (x *execution) uploadPart(ctx context.Context, partNumber int) error {
@@ -658,10 +654,12 @@ func (x *execution) uploadPart(ctx context.Context, partNumber int) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		isRetryable := retryable(uploadErr)
+		x.controller.ObserveFailure(isRetryable)
 		if _, err := x.coordinator.failPart(ctx, partNumber, failureReason(uploadErr)); err != nil {
 			return errors.Join(uploadErr, err)
 		}
-		if attempt >= x.engine.options.Retry.MaxAttempts || !retryable(uploadErr) {
+		if attempt >= x.engine.options.Retry.MaxAttempts || !isRetryable {
 			return uploadErr
 		}
 		if err := x.engine.options.Retry.Wait(ctx, attempt); err != nil {
@@ -1115,18 +1113,31 @@ func (c *stateCoordinator) hasCompletedParts() bool {
 	return false
 }
 
-func (e *Engine) effectiveConcurrency(job jobs.Job) int {
-	concurrency := e.options.Concurrency
-	if concurrency == 0 {
-		concurrency = job.Policy.InitialConcurrency
+func (e *Engine) newConcurrencyController(job jobs.Job) (*adaptive.Controller, error) {
+	minimum := job.Policy.MinConcurrency
+	initial := job.Policy.InitialConcurrency
+	maximum := job.Policy.MaxConcurrency
+	if e.options.Concurrency > 0 {
+		fixed := e.options.Concurrency
+		if fixed > maximum {
+			fixed = maximum
+		}
+		if fixed < 1 {
+			fixed = 1
+		}
+		minimum = fixed
+		initial = fixed
+		maximum = fixed
 	}
-	if concurrency > job.Policy.MaxConcurrency {
-		concurrency = job.Policy.MaxConcurrency
-	}
-	if concurrency < 1 {
-		return 1
-	}
-	return concurrency
+	return adaptive.New(adaptive.Config{
+		TransferID: string(job.ID),
+		Min:        minimum,
+		Initial:    initial,
+		Max:        maximum,
+		Tuning:     e.options.Adaptive,
+		Observer:   e.options.OnConcurrencyChange,
+		Now:        e.options.Now,
+	})
 }
 
 func (e *Engine) now() time.Time {

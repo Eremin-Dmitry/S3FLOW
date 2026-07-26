@@ -16,6 +16,7 @@ import (
 	"github.com/Eremin-Dmitry/s3flow/internal/jobs"
 	"github.com/Eremin-Dmitry/s3flow/internal/objectstore"
 	"github.com/Eremin-Dmitry/s3flow/internal/storage/sqlite"
+	"github.com/Eremin-Dmitry/s3flow/internal/transfer/adaptive"
 )
 
 type downloadFixture struct {
@@ -215,6 +216,58 @@ func TestParallelDownloadCommitsVerifiedProgressAndPromotesAtomically(t *testing
 	}
 	if backend.headCalls != 2 {
 		t.Fatalf("expected source validation before and after transfer, got %d HEAD calls", backend.headCalls)
+	}
+}
+
+func TestParallelDownloadAdaptsConcurrencyWithinDurableBounds(t *testing.T) {
+	fixture := newDownloadFixture(t, []byte("abcdefghijklmnopqrstuvwx"), 2)
+	fixture.job.Policy.MinConcurrency = 1
+	fixture.job.Policy.InitialConcurrency = 1
+	fixture.job.Policy.MaxConcurrency = 4
+	var err error
+	fixture.job, err = fixture.store.SaveLeasedJob(
+		context.Background(),
+		fixture.lease,
+		fixture.job,
+		fixture.job.Revision,
+		time.Now().UTC(),
+	)
+	if err != nil {
+		t.Fatalf("SaveLeasedJob returned error: %v", err)
+	}
+
+	backend := newFakeDownloadBackend(fixture)
+	backend.delay = 20 * time.Millisecond
+	options := downloadTestOptions(0)
+	options.Adaptive.IncreaseAfter = 1
+	var observationsMu sync.Mutex
+	var observations []adaptive.Snapshot
+	options.OnConcurrencyChange = func(snapshot adaptive.Snapshot) {
+		observationsMu.Lock()
+		observations = append(observations, snapshot)
+		observationsMu.Unlock()
+	}
+	engine, err := New(fixture.store, backend, options)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	if err := engine.Execute(context.Background(), fixture.lease); err != nil {
+		t.Fatalf("Execute returned error: %v", err)
+	}
+	backend.mu.Lock()
+	maxActive := backend.maxActive
+	backend.mu.Unlock()
+	if maxActive != 4 {
+		t.Fatalf("maximum active download parts = %d, want 4", maxActive)
+	}
+	observationsMu.Lock()
+	defer observationsMu.Unlock()
+	if len(observations) != fixture.plan.PartCount {
+		t.Fatalf("adaptive observations = %d, want %d", len(observations), fixture.plan.PartCount)
+	}
+	if observations[len(observations)-1].Current != 4 {
+		t.Fatalf("final adaptive snapshot = %+v, want concurrency 4", observations[len(observations)-1])
 	}
 }
 

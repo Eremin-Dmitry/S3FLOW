@@ -62,4 +62,5 @@ The complete product additionally includes:
   the operations guide and must pass before a release candidate is tagged.
 - Background worker sessions and attach/detach are supported on the currently
   supported Unix platforms.
-- Adaptive concurrency and the metrics endpoint remain later milestones.
+- Adaptive concurrency is supported for multipart uploads and ranged downloads.
+- The metrics endpoint remains the final planned milestone.

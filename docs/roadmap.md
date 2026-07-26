@@ -198,9 +198,12 @@ Scope:
 
 ## PR 14: Adaptive transfer control
 
+Status: complete.
+
 Scope:
 
-- adaptive concurrency;
+- bounded additive-increase/multiplicative-decrease concurrency;
+- live adjustment telemetry and engine-level integration tests.
 
 ## PR 15: Metrics and observability
 

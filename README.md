@@ -2,8 +2,8 @@
 
 `s3flow` is a production-oriented S3 transfer CLI focused on reliable
 large-object uploads and downloads. Foreground and background transfers,
-attach/detach and the terminal dashboard are implemented; adaptive concurrency
-and metrics remain the final planned milestones.
+attach/detach, the terminal dashboard and adaptive concurrency are implemented;
+metrics remain the final planned milestone.
 
 The project is intentionally built around transfer jobs rather than one-off CRUD commands. The target feature set includes:
 
@@ -64,11 +64,13 @@ Implemented now:
 - detached upload/download workers with private session records and logs;
 - live `attach` streaming over a local Unix socket with durable-state fallback;
 - full-screen terminal dashboard with live jobs, session state and lifecycle
-  controls.
+  controls;
+- additive-increase/multiplicative-decrease concurrency control for multipart
+  uploads and ranged downloads, bounded by each job's durable transfer policy.
 
 Not implemented yet:
 
-- adaptive concurrency and metrics.
+- metrics and expanded operational diagnostics.
 
 See the [installation guide](docs/installation.md), [operations
 guide](docs/operations.md), [roadmap](docs/roadmap.md) and

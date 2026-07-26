@@ -69,6 +69,12 @@ the `log_path` from `s3flow sessions --json` when a worker fails before it can
 publish a live snapshot. A paused or failed job can be restarted in another
 detached worker with `resume --background` or `retry --background`.
 
+Multipart uploads and ranged downloads adapt their active concurrency between
+the minimum and maximum stored in the job's transfer policy. Successful parts
+increase concurrency gradually; retryable provider errors reduce it quickly.
+The policy is persisted with the job, so resume and recovery retain the same
+bounds.
+
 The terminal dashboard combines durable jobs and worker sessions:
 
 ```bash
