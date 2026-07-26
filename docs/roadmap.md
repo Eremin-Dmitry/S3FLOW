@@ -1,216 +1,143 @@
 # Roadmap
 
-## PR 1: Repository foundation
+## Project direction
 
-Commit:
+`s3flow` has reached the stage of a feature-rich pet-project prototype. The
+next phase is not adding more user-facing features. It is reducing the gap
+between an impressive demonstration and a transfer client that can make strong
+data-safety claims.
 
-```text
-chore: initialize s3flow repository foundation
-```
+## Implemented prototype milestones
 
-Scope:
+### Foundation
 
-- Go module;
-- CLI shell;
-- config loading;
-- structured logging;
-- CI;
-- README;
-- architecture docs.
-
-Out of scope:
-
-- S3 operations;
-- job persistence;
-- TUI;
-- metrics server.
-
-## PR 2: Job domain model and state machine
-
-Commit:
-
-```text
-feat: add transfer job domain model and state machine
-```
-
-Scope:
-
-- transfer job domain model;
-- upload/download source and destination validation;
-- lifecycle state machine;
-- progress validation;
-- transfer policy bounds for adaptive concurrency;
-- unit tests.
-
-Out of scope:
-
-- SQLite persistence;
-- real S3 operations;
-- scheduler;
-- TUI.
-
-## PR 3: Job persistence
-
-Commit:
-
-```text
-feat: add persistent job repository with SQLite
-```
-
-Scope:
-
-- repository contract in the job domain package;
-- SQLite-backed job storage;
-- schema initialization and migration table;
-- job save/find/list/delete operations;
-- persistence survival after process restart;
-- `s3flow doctor` initializes the local state database;
-- unit tests for persistence and recovery-style queries.
-
-Out of scope:
-
-- multipart part-level persistence;
-- S3 operations;
-- scheduler;
-- TUI.
-
-## PR 4: S3 backend interface and URI parser
-
-Commit:
-
-```text
-feat: add S3 backend interface and URI parser
-```
-
-Scope:
-
-- canonical `s3://bucket/key` parser;
-- conservative AWS bucket and object key validation;
-- provider-neutral object store backend interface;
-- request/result types for HeadObject, ranged GetObject, PutObject and multipart lifecycle operations;
-- checksum and server-side encryption value types;
-- unit tests for URI parsing and backend request validation.
-
-Out of scope:
-
-- AWS SDK v2 implementation;
-- real network calls;
-- multipart transfer planner;
-- retry and adaptive concurrency.
-
-## PR 5: Foundation hardening
-
-Scope:
-
-- atomic job state and progress mutations;
-- stronger completed/failed job invariants;
-- transactional, ordered SQLite migrations;
-- repository hygiene and generated-file ignores;
+- Go module and CLI structure;
+- configuration and structured logging;
 - Linux and macOS CI;
-- a single local and CI verification command.
+- architecture, installation and operations documentation.
 
-## PR 6: AWS S3 backend
+### Durable domain and persistence
 
-Status: complete, including the S3-compatible integration workflow.
+- transfer job state machine;
+- validated source and destination locations;
+- SQLite jobs, plans, parts and leases;
+- transactional migrations;
+- optimistic-concurrency revisions;
+- atomic part/progress persistence.
 
-Scope:
+### S3 backend
 
-- AWS SDK v2 client construction and credential chain;
-- region, profile and endpoint configuration;
+- provider-neutral object-store contract;
+- AWS SDK v2 implementation;
+- HeadObject, ranged reads, PutObject and multipart lifecycle operations;
 - provider error classification;
-- implementation of the object-store backend contract;
-- integration tests against an S3-compatible test service.
+- checksums and conditional destination requests;
+- MinIO and optional real-AWS integration workflows.
 
-## PR 7: Transfer planning and durable parts
+### Transfer engines
 
-Status: complete.
-
-Scope:
-
-- upload and download planners;
-- durable multipart upload and ranged-download part records;
-- source and destination identity snapshots;
-- atomic repository operations, worker leases and recovery queries.
-
-## PR 8: Reliable upload engine
-
-Status: complete.
-
-Scope:
-
-- single-request and multipart upload execution;
-- bounded concurrency;
+- single-request and multipart uploads;
+- bounded concurrent ranged downloads;
+- resumable part reconciliation;
 - retry with exponential backoff and jitter;
-- checksums, cancellation, multipart abort and resume.
+- temporary-file verification and final rename;
+- explicit cancellation and cleanup;
+- process-crash recovery tests.
 
-## PR 9: Reliable download engine
+### Operational interfaces
 
-Status: complete.
+- job inspection and lifecycle commands;
+- foreground signal handling;
+- detached worker sessions;
+- attach/detach over Unix sockets;
+- terminal dashboard;
+- adaptive concurrency;
+- Prometheus-compatible metrics;
+- native archive and checksum generation.
 
-Scope:
+## Pre-production blockers
 
-- ranged parallel downloads;
-- temporary files and atomic destination replacement;
-- remote object identity checks;
-- checksums, cancellation and resume.
+### P0: Bind jobs to a backend identity
 
-## PR 10: Scheduler and operational CLI
+Deliverables:
 
-Status: complete.
+- add a durable backend-binding model;
+- persist provider, canonical endpoint, region and an appropriate non-secret
+  account/environment identity;
+- reject resume, recovery and cleanup when binding validation fails;
+- make `S3FLOW_PROFILE` meaningful or remove it;
+- prevent automatic recovery from acting across configuration changes;
+- add changed-account, changed-region and changed-endpoint tests.
 
-Scope:
+### P0: Preserve resource identifiers exactly
 
-- job scheduler and worker lifecycle;
-- crash recovery;
-- `upload`, `download`, `jobs list`, `jobs show`, `pause`, `resume`, `cancel` and `retry`;
-- progress output, signals and stable exit codes.
+Deliverables:
 
-## PR 11: Production verification and releases
+- remove silent `TrimSpace` normalization from local paths and S3 keys;
+- retain validation for empty and unsupported values;
+- add parser/domain/backend round-trip tests;
+- cover percent-encoded leading and trailing spaces;
+- cover valid Unix filenames containing boundary whitespace.
 
-Status: complete.
+### P0: Define safe download publication
 
-Scope:
+Deliverables:
 
-- failure-injection, crash/restart and end-to-end tests;
-- real AWS smoke tests;
-- security and vulnerability checks;
-- reproducible cross-platform release artifacts and checksums;
-- installation and operations documentation.
+- expose explicit overwrite policy;
+- implement atomic no-replace publication on supported platforms;
+- define behavior for a destination that existed at planning time;
+- strengthen destination identity beyond size and mtime;
+- add deterministic races immediately before rename;
+- preserve recoverable data on every publication conflict.
 
-## PR 12: Background sessions
+### P1: Enforce private local state
 
-Status: complete.
+Deliverables:
 
-Scope:
+- validate state-directory ownership, type and permissions;
+- reject symlinked or shared state roots;
+- verify database/WAL/SHM exposure;
+- add tests for pre-existing mode-`0755` directories and common umasks;
+- document backup and corruption-recovery behavior.
 
-- background sessions and attach/detach protocol;
-- background resume and retry.
+## Further hardening
 
-## PR 13: Terminal dashboard
+### Filesystem and process safety
 
-Status: complete.
+- inject failures into truncate, write, fsync, close, rename and directory sync;
+- audit temporary-file and Unix-socket path races;
+- test lease renewal under SQLite contention;
+- define behavior after machine suspend and significant clock changes;
+- fuzz persisted JSON and SQLite mapping boundaries.
 
-Scope:
+### Provider correctness
 
-- full-screen live TUI;
-- keyboard navigation and lifecycle controls;
-- non-interactive one-shot rendering.
+- validate AWS object and multipart limits before network transfer;
+- test versioned, unversioned, SSE-S3 and SSE-KMS objects;
+- test more S3-compatible providers;
+- expand lost-response tests around create, upload, complete and abort;
+- document which conditional operations each provider must support.
 
-## PR 14: Adaptive transfer control
+### Security and observability
 
-Status: complete.
+- write a formal threat model;
+- review error and terminal-output sanitization;
+- add metrics authentication guidance or optional protection;
+- pin third-party CI actions to immutable revisions;
+- define a private vulnerability-response process for stable releases.
 
-Scope:
+### Release engineering
 
-- bounded additive-increase/multiplicative-decrease concurrency;
-- live adjustment telemetry and engine-level integration tests.
+- compare reproducible artifacts across independent hosts;
+- document toolchain and native-library provenance;
+- publish an SBOM;
+- sign release artifacts and checksums;
+- define supported-version and migration policies.
 
-## PR 15: Metrics and observability
+## Release plan
 
-Status: complete.
-
-Scope:
-
-- loopback-by-default Prometheus metrics and health endpoints;
-- durable job, session and adaptive-controller telemetry;
-- structured, secret-safe lifecycle and adjustment logging.
+- `v0.x`: experimental pet-project releases for evaluation;
+- `v0.x` release notes must include the known limitations;
+- no stable or production-ready label while a P0 blocker remains;
+- a future `v1.0` requires independent review and passing the
+  [production-readiness target](production-readiness.md).

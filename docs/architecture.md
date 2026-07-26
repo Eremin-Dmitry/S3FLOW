@@ -1,164 +1,235 @@
-# s3flow architecture
+# Architecture
 
-## Goal
+## Status and intent
 
-`s3flow` is not a thin S3 CRUD wrapper. It is a transfer engine with persistent jobs, adaptive concurrency, resumability, observability and a terminal-first workflow.
-
-The current implementation covers the job domain, revisioned job and part
-persistence, durable transfer planning, worker leases, recovery queries, the
-object-store contract, its AWS SDK v2 implementation, reliable upload/download
-engines, a lease-renewing scheduler and an operational CLI with detachable
-worker sessions, a terminal dashboard, adaptive transfer control and a local
-metrics endpoint.
+`s3flow` is an advanced pet project that explores the architecture of a
+durable S3 transfer client. The implementation is broad enough to exercise
+realistic failure modes, but some trust-boundary and publication invariants are
+still incomplete. This document describes both the implemented design and its
+known limits.
 
 ## High-level components
 
 ```text
 CLI / TUI
-  -> App services
-  -> Session manager
-  -> Job manager and scheduler
-  -> Transfer engine
-  -> S3 backend abstraction
-  -> AWS S3
+  -> application services
+  -> session manager
+  -> job scheduler and worker leases
+  -> upload/download engines
+  -> provider-neutral object-store interface
+  -> AWS SDK v2 S3 backend
+
+SQLite
+  <- jobs, plans, parts, leases and progress
 ```
 
-## Design principles
+The implementation uses project-owned domain and backend types so that AWS SDK
+types stay inside `internal/objectstore/awss3`.
 
-1. **Jobs over commands**
+## Design goals
 
-   Uploads and downloads are represented as durable jobs. A job can be queued, paused, resumed, cancelled, recovered after a crash and inspected from the TUI.
+1. **Jobs instead of one-off commands**
 
-2. **Backend isolation**
+   A transfer is represented by a durable job that can be inspected, paused,
+   resumed, cancelled and recovered.
 
-   AWS SDK types should stay inside the S3 backend package. Core transfer logic should use project-owned request/result types and interfaces.
+2. **Durable progress**
 
-3. **Cancellation everywhere**
+   Part state is committed before aggregate progress is reported. A restart
+   should be able to distinguish verified work from an interrupted attempt.
 
-   Network and disk operations accept `context.Context`. Execution cancellation preserves resumable transfer state; explicit job cancellation aborts a multipart upload or removes a download temporary file.
+3. **Fenced ownership**
 
-4. **Persistence first**
+   Workers acquire expiring leases with random tokens. Leased mutations verify
+   the token and job revision in the same SQLite transaction.
 
-   Transfer part state must be stored before the system claims progress. This allows recovery after process crashes.
+4. **Backend isolation**
 
-5. **Safe observability**
+   Transfer engines depend on a provider-neutral interface rather than AWS SDK
+   request and response structures.
 
-   Logs and metrics should help debugging without leaking credentials, tokens, signed URLs or sensitive headers.
+5. **Cancellation-aware I/O**
 
+   Network operations, retry waits and scheduler control paths accept
+   `context.Context`.
 
-## Job domain
+6. **Observable without a second source of truth**
 
-The domain model deliberately does not import AWS SDK types. A transfer job owns:
+   CLI, TUI and metrics read the same durable repository used by workers.
 
-- direction: upload or download;
-- source and destination locations;
+These are implemented design goals. They are not a complete threat model or a
+guarantee against unrelated local processes and configuration changes.
+
+## Job domain and lifecycle
+
+A job stores:
+
+- direction;
+- local and S3 locations;
 - lifecycle status;
-- durable aggregate progress derived from part records;
-- transfer policy bounds for adaptive concurrency.
+- durable byte and part progress;
+- transfer-policy bounds;
+- timestamps and an optimistic-concurrency revision.
 
-Valid upload jobs use a local source and an S3 destination. Valid download jobs use an S3 source and a local destination. This keeps invalid transfer plans out of the scheduler and transfer engine.
+Valid uploads have a local source and S3 destination. Valid downloads have an
+S3 source and local destination.
 
+```text
+pending -> running -> completed
+pending -> running -> paused -> running
+running -> failed -> recovering -> running
+pending|running|paused|failed|recovering -> cancelling -> cancelled
+```
+
+`cancelling` remains recoverable until cleanup succeeds. `completed` and
+`cancelled` are terminal.
 
 ## Persistence
 
-The local state layer stores jobs, immutable endpoint identity snapshots, transfer plans, byte-range parts and worker leases in SQLite. The domain package owns the repository contract, while `internal/storage/sqlite` owns schema creation and SQL mapping. Schema changes are applied as ordered, transactional migrations. This keeps the scheduler and transfer engines testable through fake repositories and prevents storage details from leaking into transfer logic.
+The SQLite layer stores:
 
-Jobs, plans and parts use monotonically increasing revisions for compare-and-swap updates. Part state and aggregate job progress are committed in one transaction, so visible progress cannot get ahead of durable execution state. A lease token fences each active worker; expired or missing leases make running and recovering jobs discoverable through a deterministic recovery query.
+- jobs;
+- source and destination identity snapshots;
+- transfer plans;
+- deterministic byte-range parts;
+- multipart upload IDs;
+- worker leases.
 
-Transfer plans freeze the source and destination identities before execution. Upload plans record local file size and modification time; the upload engine verifies them before and after checksum calculation and once more before completion. Download plans record the remote object ETag and optional version ID. Downloads also reserve a temporary local path distinct from the final destination.
+Migrations are ordered and transactional. Jobs, plans and parts use
+monotonically increasing revisions. Saving a part and recomputing aggregate
+progress happen in one transaction.
 
-## S3 backend contract
+The store is serialized inside each process and uses SQLite WAL mode for
+cross-process access.
 
-The object store contract lives in `internal/objectstore`. It uses project-owned request and result types for object metadata, ranged reads, conditional single-object puts and multipart upload lifecycle operations. This keeps AWS SDK types isolated from transfer engines and allows failure-injection tests through fake backends.
+### Persistence boundary that is still missing
 
-S3 URIs are parsed by `pkg/s3uri`. The parser accepts canonical object addresses such as `s3://bucket/key`, rejects credentials/query/fragment data and applies conservative AWS bucket validation.
+The plan stores an S3 bucket, key, ETag and optional version ID, but it does not
+store a durable backend binding. Endpoint, region, AWS account or credential
+identity are resolved again from the process environment.
+
+Consequences:
+
+- a resumed job can connect to a different endpoint or account;
+- a background worker is safe only while it inherits the original environment;
+- automatic recovery after an environment change can act on the wrong backend;
+- `S3FLOW_PROFILE` does not currently isolate state.
+
+A production design should persist a non-secret backend identity and reject
+resume/recovery when the current backend does not match it.
 
 ## Upload engine
 
-`internal/transfer/upload` executes a persisted upload plan. A single planned part uses `PutObject`; larger plans use multipart upload with concurrency capped by the job policy. Every provider request carries a precomputed checksum, while reserved object metadata records the job ID and full source SHA-256 for completion reconciliation.
+The upload engine:
 
-Each network attempt transitions its durable part through `running` and either `completed` or `failed`. Part state and aggregate progress remain atomic in SQLite. Job transitions use a lease-fenced compare-and-swap transaction, so an expired worker cannot mark a newer worker's job failed.
+- opens and validates the planned regular source file;
+- calculates per-part checksums and a full SHA-256 digest;
+- uses `PutObject` for a single part;
+- creates and reconciles multipart uploads for larger objects;
+- persists every attempt and completed part;
+- uses destination `If-Match` or `If-None-Match` preconditions;
+- recognizes its own completed object through reserved metadata;
+- aborts known multipart uploads during explicit cancellation.
 
-On resume, the engine lists remote multipart parts and adopts only parts proven by size and checksum. Completed local parts must still match the remote upload. `If-Match` or `If-None-Match` protects final destination replacement. A successfully completed object can be recognized by its reserved metadata after a lost response. Context cancellation leaves a known upload resumable; explicit cancellation aborts it and clears the durable upload ID.
-
-Lease acquisition and renewal are owned by the scheduler. The engine validates the supplied token around durable and destructive operations.
+The source identity currently relies on size and modification time around the
+open file and checksum pass. This is useful accidental-change detection, not a
+hostile-filesystem guarantee.
 
 ## Download engine
 
-`internal/transfer/download` executes a persisted download plan as bounded concurrent ranged reads. Each range is written at its planned offset in a mode-`0600` temporary regular file located beside the destination, which keeps final promotion on the same filesystem. Ranged requests use the planned object version and `If-Match` ETag, and the source identity is checked with `HeadObject` both before and after data transfer.
+The download engine:
 
-A part becomes durable only after its exact byte count and checksum have been written. Resume verifies every completed range in the temporary file, reuses matching data and repairs a corrupted or missing range from the immutable remote identity. Short reads, retryable provider failures and interrupted `running` parts are handled without publishing partial data. A provider full-object checksum, when available, is verified before promotion.
+- freezes remote size, ETag and optional version ID;
+- performs bounded concurrent ranged reads;
+- writes each range at its planned offset in a mode-`0600` temporary file;
+- verifies completed temporary ranges before reuse;
+- repairs corrupt or missing ranges;
+- verifies a provider full-object checksum when available;
+- fsyncs and renames the complete temporary file beside the destination.
 
-The engine fsyncs the temporary file, rechecks the source, destination and worker lease, and atomically renames the file over the destination. It also recognizes a fully verified destination after a crash between rename and the final job-state transaction. Context cancellation preserves resumable data; explicit job cancellation removes only a verified regular temporary path. Lease acquisition and renewal are scheduler responsibilities.
+The adjacent temporary file ensures that the final rename is on the same
+filesystem. This prevents a partial file from being published.
 
-## Adaptive transfer control
+### Publication boundary that is still missing
 
-`internal/transfer/adaptive` dispatches multipart upload parts and ranged
-download parts against the concurrency bounds persisted in each job. Successful
-parts use additive increase; retryable provider failures use multiplicative
-decrease. Non-retryable errors stop the transfer without being mistaken for
-capacity signals.
+The final destination check and `rename` are separate operations. An unrelated
+process can change the destination between them, and the rename can overwrite
+that change. Existing destination identity also uses size and modification
+time, which are not a cryptographic or inode-stable identity.
 
-The controller records completed tasks, failed attempts, transferred bytes and
-exponentially weighted latency and throughput. Engines expose every snapshot
-through an observer hook so operational surfaces can consume telemetry without
-coupling transfer correctness to metrics delivery. Explicit engine concurrency
-in tests or embedded use fixes all three bounds to preserve deterministic
-execution.
+A production design needs explicit overwrite semantics and a platform-specific
+conditional publication strategy. Until then, evaluation should use a new,
+uncontended destination path.
 
-## Metrics and observability
+## Adaptive concurrency
 
-`internal/metrics` exposes Prometheus text metrics and a health check through
-`s3flow metrics serve`. Every scrape reads the SQLite repository and session
-registry, so the endpoint has no second source of truth and continues to report
-finished jobs after workers exit. It exports job counts, durable byte and part
-progress, worker-session state and the latest adaptive concurrency, latency and
-throughput snapshots.
+Multipart uploads and ranged downloads run through a shared adaptive pool.
+Successful tasks use additive increase; retryable failures use multiplicative
+decrease. The controller remains inside bounds stored with the job.
 
-The server listens on loopback by default, permits only `GET` and `HEAD`, sets
-no-store and MIME-sniffing protections and does not export local paths, S3
-bucket/key values, failure text or credentials. Structured lifecycle logs use
-random job IDs for correlation and leave transfer locations out of events.
+Snapshots contain:
+
+- active concurrency and bounds;
+- successful tasks and failed attempts;
+- transferred bytes;
+- EWMA latency and throughput;
+- the most recent adjustment reason.
+
+The controller affects scheduling efficiency, not the correctness of durable
+part state.
 
 ## Scheduler and recovery
 
-`internal/scheduler` acquires a unique fenced lease before dispatching a persisted plan to its direction-specific engine. A heartbeat extends that lease while a separate poll observes durable pause and cancellation requests. Losing the lease cancels the worker, and every engine mutation still checks the token transactionally.
+The scheduler:
 
-An interrupted foreground process leaves resumable transfer state and records the job as `paused`. A stale `running` job is moved through `recovering` after a new worker acquires its expired lease. Cancellation first enters the recoverable `cancelling` state; only successful multipart abort or temporary-file removal makes it terminal `cancelled`. This prevents a crash during cleanup from hiding an orphaned resource. `jobs recover` processes abandoned execution and cancellation work, and new transfer commands perform the same recovery scan before planning another job.
+- acquires an expiring job lease;
+- marks abandoned running work as recovering;
+- renews the lease on a heartbeat;
+- polls for pause and cancellation requests;
+- cancels the executor if the lease is lost;
+- dispatches direction-specific cleanup for cancelling jobs.
 
-## Operational CLI
-
-`internal/app` wires the planner, scheduler and engines into foreground `upload` and `download` commands. The planner freezes local and remote endpoint identities before persisting deterministic parts. `jobs list` and `jobs show` read durable progress, while `pause`, `resume`, `cancel` and `retry` perform validated compare-and-swap lifecycle changes.
-
-SIGINT and SIGTERM cancel active network and disk work, preserve resumable state and produce a stable interrupted exit code. Usage, missing-job, ownership-conflict and transfer failures also have distinct process codes. Progress is emitted from durable job snapshots rather than optimistic byte counters.
+Process-crash tests exercise recovery of partial downloads. Recovery is still
+subject to the missing backend binding described above.
 
 ## Background sessions
 
-`--background` starts the planned job in a new process session and immediately
-returns control to the caller. The worker reopens the same SQLite database,
-acquires the normal fenced job lease and uses the same scheduler and transfer
-engines as foreground execution.
+Detached workers reuse the same repository, scheduler and engines as foreground
+transfers. Session records and logs live beneath the state directory. Registry
+updates use a cross-process file lock and atomic rename. Live snapshots are sent
+over a mode-`0600` Unix socket with a short hashed path.
 
-Session metadata and logs live in a mode-`0700` directory beneath the configured
-state directory. Records are written atomically under a cross-process file lock.
-Live snapshots are broadcast over a mode-`0600` Unix socket whose short,
-profile-specific name is derived with SHA-256. `attach` follows that socket
-without taking job ownership. If a fast job has already exited, it falls back
-to the final durable SQLite and session snapshots. Adaptive telemetry is
-persisted in the session record and streamed on the same socket. A stopped
-record remains available for diagnosis and a new session may be created for a
-valid resume or retry.
+This is designed for a single local user on supported Unix platforms. It is not
+a multi-user daemon or an authenticated IPC service.
 
-## Terminal dashboard
+## TUI and metrics
 
-`internal/tui` is a terminal renderer and event loop over the same repository
-and session registry used by the CLI. It does not cache authoritative progress:
-each refresh reads durable job snapshots and correlates them with session
-records. Selection follows the job ID when result ordering changes.
+The TUI rereads durable state on each refresh and delegates actions to the same
+application commands used by the CLI.
 
-Interactive mode uses a private alternate screen and raw input, restoring the
-terminal on every normal, error and signal exit. Arrow keys or `j`/`k` move the
-selection. Lifecycle keys call the existing pause, background resume/retry and
-cancel application paths, so TUI actions keep the same validation, leases and
-exit semantics as CLI commands. One-shot rendering is available without a TTY
-for diagnostics and automation.
+The metrics server exports durable job state, session state and adaptive
+telemetry. It excludes transfer locations and failure text from metric labels.
+It binds to loopback by default, but has no authentication or TLS.
+
+## Security boundaries
+
+Current defensive measures include:
+
+- AWS SDK credential-chain use instead of storing credentials;
+- rejection of credentials, queries and fragments in S3 URIs;
+- parameterized SQLite statements;
+- private session files and sockets;
+- structured logging with key-based redaction;
+- conditional S3 destination writes;
+- checksums and lease-fenced durable mutations.
+
+Known gaps include:
+
+- backend/account identity is not durable;
+- existing state-directory permissions are not enforced;
+- local destination publication is not conditional;
+- valid whitespace at path/key boundaries can be normalized;
+- log redaction is conservative but not a formal data-loss-prevention system.
+
+See [Production-readiness target](production-readiness.md) for the required
+hardening work.
